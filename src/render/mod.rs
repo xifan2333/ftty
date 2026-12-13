@@ -17,6 +17,7 @@ mod colors;
 pub mod egl;
 pub mod image;
 mod pipeline;
+pub mod pixman_ffi;
 pub mod procedural;
 pub mod shader;
 pub mod shm;
