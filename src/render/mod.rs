@@ -19,6 +19,7 @@ pub mod image;
 mod pipeline;
 pub mod procedural;
 pub mod shader;
+pub mod shm;
 pub mod text;
 
 pub use colors::{ColorScheme, HoveredHyperlinkSpan, RenderOptions};

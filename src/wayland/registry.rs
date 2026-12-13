@@ -1,11 +1,17 @@
 //! Global advertisement adapter: binds compositor, seat, shell, and extension globals.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use wayland_client::protocol::{
+    wl_buffer::{self, WlBuffer},
     wl_compositor::WlCompositor,
     wl_data_device_manager::WlDataDeviceManager,
     wl_output::{self, WlOutput},
     wl_registry::{self, WlRegistry},
     wl_seat::WlSeat,
+    wl_shm::WlShm,
+    wl_shm_pool::WlShmPool,
 };
 use wayland_client::{Connection, Dispatch, QueueHandle, WEnum};
 use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_manager_v1::WpCursorShapeManagerV1;
@@ -38,6 +44,10 @@ impl Dispatch<WlRegistry, ()> for AppState {
                     state.wayland.init_window(qh);
                     state.try_init_fractional_scale(qh);
                     state.try_init_viewport(qh);
+                }
+                "wl_shm" => {
+                    let shm = registry.bind::<WlShm, _, _>(name, version.min(1), qh, ());
+                    state.wayland.shm = Some(shm);
                 }
                 "xdg_wm_base" => {
                     let xdg = registry.bind::<XdgWmBase, _, _>(name, 1, qh, ());
@@ -97,6 +107,45 @@ impl Dispatch<WlCompositor, ()> for AppState {
         _conn: &Connection,
         _qh: &QueueHandle<Self>,
     ) {
+    }
+}
+
+impl Dispatch<WlShm, ()> for AppState {
+    fn event(
+        _state: &mut Self,
+        _proxy: &WlShm,
+        _event: <WlShm as wayland_client::Proxy>::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<WlShmPool, ()> for AppState {
+    fn event(
+        _state: &mut Self,
+        _proxy: &WlShmPool,
+        _event: <WlShmPool as wayland_client::Proxy>::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<WlBuffer, Arc<AtomicBool>> for AppState {
+    fn event(
+        _state: &mut Self,
+        _proxy: &WlBuffer,
+        event: wl_buffer::Event,
+        busy: &Arc<AtomicBool>,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        if matches!(event, wl_buffer::Event::Release) {
+            busy.store(false, Ordering::Release);
+        }
     }
 }
 

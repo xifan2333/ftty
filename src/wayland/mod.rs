@@ -10,6 +10,7 @@ use wayland_client::protocol::{
     wl_output::{Subpixel, WlOutput},
     wl_pointer::WlPointer,
     wl_seat::WlSeat,
+    wl_shm::WlShm,
     wl_surface::WlSurface,
 };
 use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::WpCursorShapeDeviceV1;
@@ -111,6 +112,7 @@ pub struct OfferData {
 #[derive(Debug, Default)]
 pub struct WaylandState {
     pub compositor: Option<WlCompositor>,
+    pub shm: Option<WlShm>,
     pub xdg_wm_base: Option<XdgWmBase>,
     pub seat: Option<WlSeat>,
     pub keyboard: Option<WlKeyboard>,
