@@ -47,10 +47,11 @@ jobs:
       - name: Build self-contained static libghostty-vt.a (bundled SIMD, no libstdc++)
         env:
           VT_VERSION: ${{ inputs.version }}
+          ZIG_VERSION: ${{ inputs.zig_version }}
         run: |
           cd "/tmp/vt-build/libghostty-vt-${VT_VERSION}"
           ZIG_GLOBAL_CACHE_DIR=/tmp/vt-zig-cache \
-          zig build \
+          mise x "zig@${ZIG_VERSION}" -- zig build \
             --prefix /tmp/vt-stage \
             --system "../libghostty-vt-${VT_VERSION}-deps" \
             -Doptimize=ReleaseSmall \
