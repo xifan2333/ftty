@@ -206,7 +206,7 @@ impl PointerController {
     #[must_use]
     pub fn url_at_pointer(&self, ctx: &PointerContext<'_>) -> Option<String> {
         let (line, screen_row, col) = self.cell_at_pointer(ctx);
-        if let Some((_, _, url)) = ctx.terminal.hyperlink_span_at_viewport(screen_row, col) {
+        if let Some(url) = ctx.terminal.vt.hyperlink_at_viewport(screen_row, col) {
             return Some(url);
         }
         find_url_in_terminal(ctx.terminal, line, col).map(|(_, url)| url)
@@ -533,20 +533,19 @@ impl PointerController {
     }
 }
 
-pub use super::url::find_url_in_terminal;
+pub use super::url::{find_osc8_hyperlink_in_terminal, find_url_in_terminal};
 
 /// Resolves the hovered hyperlink span at a cell: the full run of adjacent
-/// cells sharing the resolved OSC 8 hyperlink URI, or for Ctrl+hover the plaintext
-/// URL detected there.
+/// cells sharing the resolved OSC 8 hyperlink URI (including wrapped lines),
+/// or for Ctrl+hover the plaintext URL detected there.
 fn hover_span_at(
     ctx: &PointerContext<'_>,
     line: usize,
     screen_row: usize,
     col: usize,
 ) -> Option<HoveredHyperlinkSpan> {
-    if let Some((start_col, end_col, _)) = ctx.terminal.hyperlink_span_at_viewport(screen_row, col)
-    {
-        return Some(HoveredHyperlinkSpan::single_line(line, start_col, end_col));
+    if let Some((span, _)) = find_osc8_hyperlink_in_terminal(ctx.terminal, line, screen_row, col) {
+        return Some(span);
     }
     if ctx.modifiers.ctrl
         && let Some((span, _)) = find_url_in_terminal(ctx.terminal, line, col)

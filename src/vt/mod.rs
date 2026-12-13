@@ -969,26 +969,6 @@ impl VtTerminal {
         read_grid_ref_uri(&grid_ref)
     }
 
-    /// Reads the OSC 8 hyperlink span `(start_col, end_col, uri)` at viewport `(row, col)`.
-    #[must_use]
-    pub fn hyperlink_span_at_viewport(
-        &self,
-        row: usize,
-        col: usize,
-    ) -> Option<(usize, usize, String)> {
-        let uri = self.hyperlink_at_viewport(row, col)?;
-        let cols = self.cols();
-        let mut start = col;
-        while start > 0 && self.hyperlink_at_viewport(row, start - 1).as_deref() == Some(&uri) {
-            start -= 1;
-        }
-        let mut end = col;
-        while end + 1 < cols && self.hyperlink_at_viewport(row, end + 1).as_deref() == Some(&uri) {
-            end += 1;
-        }
-        Some((start, end, uri))
-    }
-
     /// Reads text cells and wrap flag for one row in `point_tag` coordinates (`POINT_VIEWPORT` or `POINT_SCREEN`).
     #[must_use]
     fn row_cells_in_space(&self, point_tag: c_int, row: usize) -> Option<(Vec<VtTextCell>, bool)> {
