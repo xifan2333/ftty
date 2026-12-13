@@ -478,8 +478,6 @@ mod tests {
 
         app.session.terminal.mouse.tracking = MouseTracking::Drag;
         app.session.terminal.mouse.encoding = MouseEncoding::Sgr;
-        conn.prepare_read().unwrap().read().unwrap();
-        queue.dispatch_pending(&mut app).unwrap();
 
         let pointer = app.wayland.pointer.clone().expect("wl_pointer bound");
         let pointer_id = pointer.id().protocol_id();
