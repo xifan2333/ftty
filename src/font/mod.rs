@@ -11,6 +11,7 @@ pub mod atlas;
 pub mod cache;
 mod face;
 mod fallback;
+pub mod fcft_ffi;
 
 use fallback::FallbackCache;
 
