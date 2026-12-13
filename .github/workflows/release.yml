@@ -65,6 +65,9 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      - name: Fetch prebuilt static libghostty-vt
+        run: bash scripts/fetch-libghostty-vt.sh
+
       - name: Build release binary
         run: cargo build --release
 
