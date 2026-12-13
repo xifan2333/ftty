@@ -521,12 +521,13 @@ mod tests {
         let mut term = Terminal::new(50, 1, 0);
         term.process_bytes(b"Check https://github.com/xifan2333/ftty. Great!");
 
-        assert_eq!(find_url_in_terminal(&term, 0, 0, 5), None);
-        let (start, end, url) = find_url_in_terminal(&term, 0, 0, 10).expect("hit url");
+        assert_eq!(find_url_in_terminal(&term, 0, 5), None);
+        let (span, url) = find_url_in_terminal(&term, 0, 10).expect("hit url");
         assert_eq!(url, "https://github.com/xifan2333/ftty");
-        assert_eq!(start, 6);
-        assert_eq!(end, 38);
-        assert_eq!(find_url_in_terminal(&term, 0, 0, 45), None);
+        assert_eq!(span.segments.len(), 1);
+        assert_eq!(span.segments[0].start_col, 6);
+        assert_eq!(span.segments[0].end_col, 38);
+        assert_eq!(find_url_in_terminal(&term, 0, 45), None);
     }
 
     #[test]
@@ -536,11 +537,29 @@ mod tests {
         let mut term = Terminal::new(20, 2, 0);
         term.process_bytes(b"https://example.com/repo/page and more");
 
-        let (_, _, url0) = find_url_in_terminal(&term, 0, 0, 5).expect("hit row 0");
+        let (span0, url0) = find_url_in_terminal(&term, 0, 5).expect("hit row 0");
         assert_eq!(url0, "https://example.com/repo/page");
+        assert_eq!(span0.segments.len(), 2);
+        assert_eq!(
+            (
+                span0.segments[0].line,
+                span0.segments[0].start_col,
+                span0.segments[0].end_col
+            ),
+            (0, 0, 19)
+        );
+        assert_eq!(
+            (
+                span0.segments[1].line,
+                span0.segments[1].start_col,
+                span0.segments[1].end_col
+            ),
+            (1, 0, 8)
+        );
 
-        let (_, _, url1) = find_url_in_terminal(&term, 1, 1, 2).expect("hit row 1");
+        let (span1, url1) = find_url_in_terminal(&term, 1, 2).expect("hit row 1");
         assert_eq!(url1, "https://example.com/repo/page");
+        assert_eq!(span1, span0);
     }
 
     #[test]
@@ -550,15 +569,15 @@ mod tests {
         let mut term = Terminal::new(30, 1, 0);
         term.process_bytes("https://example.com/文".as_bytes());
 
-        let (min_col, max_col, url) = find_url_in_terminal(&term, 0, 0, 5).expect("hit url");
+        let (span, url) = find_url_in_terminal(&term, 0, 5).expect("hit url");
         assert_eq!(url, "https://example.com/");
-        assert_eq!(min_col, 0);
-        assert_eq!(max_col, 19);
-        assert_eq!(find_url_in_terminal(&term, 0, 0, 20), None);
+        assert_eq!(span.segments[0].start_col, 0);
+        assert_eq!(span.segments[0].end_col, 19);
+        assert_eq!(find_url_in_terminal(&term, 0, 20), None);
 
         let mut hidden = Terminal::new(30, 1, 0);
         hidden.process_bytes(b"https://\x1b[8msecret\x1b[0m.com/page");
-        assert_eq!(find_url_in_terminal(&hidden, 0, 0, 2), None);
+        assert_eq!(find_url_in_terminal(&hidden, 0, 2), None);
     }
 
     #[test]

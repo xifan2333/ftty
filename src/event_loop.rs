@@ -680,7 +680,7 @@ impl AppState {
             self.ime.preedit.as_ref(),
             Some(&self.pointer.selection),
         )
-        .with_hovered_span(self.pointer.hovered_span)
+        .with_hovered_span(self.pointer.hovered_span.as_ref())
         .with_ligatures(self.config.ligatures());
         let physical_size = [
             (self.wayland.width as f64 * factor).round().max(1.0) as u32,
@@ -1542,11 +1542,7 @@ mod tests {
         app.update_hover_state();
         assert_eq!(
             app.pointer.hovered_span,
-            Some(HoveredHyperlinkSpan {
-                line: 0,
-                start_col: 4,
-                end_col: 6,
-            })
+            Some(HoveredHyperlinkSpan::single_line(0, 4, 6))
         );
         assert!(app.needs_redraw);
 
@@ -1574,11 +1570,7 @@ mod tests {
         app.update_hover_state();
         assert_eq!(
             app.pointer.hovered_span,
-            Some(HoveredHyperlinkSpan {
-                line: 0,
-                start_col: 4,
-                end_col: 6,
-            })
+            Some(HoveredHyperlinkSpan::single_line(0, 4, 6))
         );
     }
 
@@ -1755,11 +1747,7 @@ mod tests {
         app.update_hover_state();
         assert_eq!(
             app.pointer.hovered_span,
-            Some(HoveredHyperlinkSpan {
-                line: 0,
-                start_col: 5,
-                end_col: 37,
-            })
+            Some(HoveredHyperlinkSpan::single_line(0, 5, 37))
         );
 
         // Release Ctrl: hover span cleared

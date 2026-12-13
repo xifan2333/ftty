@@ -271,15 +271,6 @@ impl Terminal {
         self.vt.screen_row_cells(abs_line)
     }
 
-    #[must_use]
-    pub fn hyperlink_span_at_viewport(
-        &self,
-        row: usize,
-        col: usize,
-    ) -> Option<(usize, usize, String)> {
-        self.vt.hyperlink_span_at_viewport(row, col)
-    }
-
     pub fn snapshot_frame(&mut self) -> VtRenderFrame {
         self.vt.snapshot_frame()
     }

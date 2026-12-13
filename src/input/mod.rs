@@ -1036,10 +1036,12 @@ mod tests {
         use crate::input::Modifiers;
         use crate::input::mouse::{MouseEncoding, MouseState, MouseTracking};
         use crate::input::pointer::{
-            PointerContext, PointerController, find_url_in_terminal, x11_button_index,
+            PointerContext, PointerController, find_osc8_hyperlink_in_terminal,
+            find_url_in_terminal, x11_button_index,
         };
         use crate::input::selection::{SelectionPoint, SelectionType};
         use crate::parser::Terminal;
+        use crate::render::HyperlinkLineSpan;
         use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::Shape;
 
         fn test_metrics() -> CellMetrics {
@@ -1245,22 +1247,22 @@ mod tests {
             let mut term1 = Terminal::new(60, 1, 0);
             term1.process_bytes("打开https://github.com/xifan2333/ftty这是项目仓库".as_bytes());
             // "打开" occupies cols 0..=3 (2 wide chars), URL occupies cols 4..=36.
-            let (min_col1, max_col1, url1) =
-                find_url_in_terminal(&term1, 0, 0, 10).expect("hit url");
+            let (span1, url1) = find_url_in_terminal(&term1, 0, 10).expect("hit url");
             assert_eq!(url1, "https://github.com/xifan2333/ftty");
-            assert_eq!(min_col1, 4);
-            assert_eq!(max_col1, 36);
-            assert_eq!(find_url_in_terminal(&term1, 0, 0, 37), None);
+            assert_eq!(span1.segments.len(), 1);
+            assert_eq!(span1.segments[0].start_col, 4);
+            assert_eq!(span1.segments[0].end_col, 36);
+            assert_eq!(find_url_in_terminal(&term1, 0, 37), None);
 
             let mut term2 = Terminal::new(60, 1, 0);
             term2.process_bytes("请访问https://example.com/api，了解更多。".as_bytes());
             // "请访问" occupies cols 0..=5 (3 wide chars), URL occupies cols 6..=28.
-            let (min_col2, max_col2, url2) =
-                find_url_in_terminal(&term2, 0, 0, 12).expect("hit url");
+            let (span2, url2) = find_url_in_terminal(&term2, 0, 12).expect("hit url");
             assert_eq!(url2, "https://example.com/api");
-            assert_eq!(min_col2, 6);
-            assert_eq!(max_col2, 28);
-            assert_eq!(find_url_in_terminal(&term2, 0, 0, 29), None);
+            assert_eq!(span2.segments.len(), 1);
+            assert_eq!(span2.segments[0].start_col, 6);
+            assert_eq!(span2.segments[0].end_col, 28);
+            assert_eq!(find_url_in_terminal(&term2, 0, 29), None);
         }
 
         #[test]
@@ -1276,7 +1278,7 @@ mod tests {
             for expected in test_cases {
                 let mut term = Terminal::new(80, 1, 0);
                 term.process_bytes(expected.as_bytes());
-                let (_, _, url) = find_url_in_terminal(&term, 0, 0, 2).expect("hit deeplink");
+                let (_, url) = find_url_in_terminal(&term, 0, 2).expect("hit deeplink");
                 assert_eq!(url, expected);
             }
         }
@@ -1304,7 +1306,7 @@ mod tests {
             for (line, col, expected) in cases {
                 let mut term = Terminal::new(80, 1, 0);
                 term.process_bytes(line.as_bytes());
-                let (_, _, url) = find_url_in_terminal(&term, 0, 0, col).expect("hit url");
+                let (_, url) = find_url_in_terminal(&term, 0, col).expect("hit url");
                 assert_eq!(url, expected);
             }
         }
@@ -1318,8 +1320,336 @@ mod tests {
             ] {
                 let mut term = Terminal::new(40, 1, 0);
                 term.process_bytes(line.as_bytes());
-                assert_eq!(find_url_in_terminal(&term, 0, 0, col), None);
+                assert_eq!(find_url_in_terminal(&term, 0, col), None);
             }
+        }
+
+        fn draw_cup_rows(term: &mut Terminal, rows: &[&str]) {
+            for (idx, row) in rows.iter().enumerate() {
+                let seq = format!("\x1b[{};1H{row}", idx + 1);
+                term.process_bytes(seq.as_bytes());
+            }
+        }
+
+        #[test]
+        fn test_find_url_soft_wrap_across_scrollback_boundary() {
+            // 20 cols x 2 visible rows + scrollback.
+            // Row 0 (scrollback): "https://github.com/x" (wrapped)
+            // Row 1 (viewport 0): "ifan2333/ftty/pull/3" (wrapped)
+            // Row 2 (viewport 1): "52 done"
+            let mut term = Terminal::new(20, 2, 100);
+            term.process_bytes(b"https://github.com/xifan2333/ftty/pull/352 done");
+
+            let (_, viewport_top, _) = term.vt.scrollbar();
+            assert_eq!(viewport_top, 1);
+
+            let (span, url) = find_url_in_terminal(&term, viewport_top, 5).expect("hit row 1");
+            assert_eq!(url, "https://github.com/xifan2333/ftty/pull/352");
+            assert_eq!(
+                span.segments,
+                vec![
+                    HyperlinkLineSpan {
+                        line: 0,
+                        start_col: 0,
+                        end_col: 19,
+                    },
+                    HyperlinkLineSpan {
+                        line: 1,
+                        start_col: 0,
+                        end_col: 19,
+                    },
+                    HyperlinkLineSpan {
+                        line: 2,
+                        start_col: 0,
+                        end_col: 1,
+                    },
+                ]
+            );
+        }
+
+        #[test]
+        fn test_find_url_herdr_bordered_pane_flush_wrap() {
+            // Simulates herdr sidebar + bordered pane drawn with CUP (ROW_DATA_WRAP == false).
+            // Cols: 0='│', 1..6=" ws1 ", 6='│', 7..37=pane content (30 cols), 37='│'
+            let mut term = Terminal::new(40, 4, 0);
+            draw_cup_rows(
+                &mut term,
+                &[
+                    "│ ws1 │See https://github.com/xifan23│",
+                    "│ ws2 │33/ftty/actions/runs/491669469│",
+                    "│ ws3 │70 and check CI               │",
+                ],
+            );
+
+            // Confirm ROW_DATA_WRAP is false on all rows (hard-wrapped by multiplexer).
+            assert!(!term.viewport_row_cells(0).expect("row 0").1);
+            assert!(!term.viewport_row_cells(1).expect("row 1").1);
+
+            // Clicking row 0, row 1, or row 2 inside the pane yields the full URL and 3-row span.
+            let expected_url = "https://github.com/xifan2333/ftty/actions/runs/49166946970";
+            let expected_segments = vec![
+                HyperlinkLineSpan {
+                    line: 0,
+                    start_col: 11,
+                    end_col: 36,
+                },
+                HyperlinkLineSpan {
+                    line: 1,
+                    start_col: 7,
+                    end_col: 36,
+                },
+                HyperlinkLineSpan {
+                    line: 2,
+                    start_col: 7,
+                    end_col: 8,
+                },
+            ];
+
+            for (line, col) in [(0, 15), (1, 10), (2, 7)] {
+                let (span, url) = find_url_in_terminal(&term, line, col).expect("hit pane url");
+                assert_eq!(url, expected_url);
+                assert_eq!(span.segments, expected_segments);
+            }
+
+            // Clicking the vertical pane border itself or the sidebar returns None.
+            assert_eq!(find_url_in_terminal(&term, 0, 6), None);
+            assert_eq!(find_url_in_terminal(&term, 1, 2), None);
+        }
+
+        #[test]
+        fn test_find_url_herdr_padded_box_and_markdown_list_wrap() {
+            // 1-space symmetric inner padding inside a bordered pane.
+            let mut padded = Terminal::new(44, 3, 0);
+            draw_cup_rows(
+                &mut padded,
+                &[
+                    "│ tab │ See https://example.com/repo/path/ │",
+                    "│ tab │ to/file?a=1&b=2 done               │",
+                ],
+            );
+            let (span_p, url_p) = find_url_in_terminal(&padded, 1, 10).expect("hit padded wrap");
+            assert_eq!(url_p, "https://example.com/repo/path/to/file?a=1&b=2");
+            assert_eq!(
+                span_p.segments,
+                vec![
+                    HyperlinkLineSpan {
+                        line: 0,
+                        start_col: 12,
+                        end_col: 41,
+                    },
+                    HyperlinkLineSpan {
+                        line: 1,
+                        start_col: 8,
+                        end_col: 22,
+                    },
+                ]
+            );
+            // Hovering the inner padding space before continuation does not hit.
+            assert_eq!(find_url_in_terminal(&padded, 1, 7), None);
+
+            // Markdown bullet hanging indent inside a bordered pane (e.g. pi inside herdr).
+            let mut list_term = Terminal::new(48, 3, 0);
+            draw_cup_rows(
+                &mut list_term,
+                &[
+                    "│ tab │  - CI: (`https://github.com/xifan2333/ │",
+                    "│ tab │    ftty/actions/runs/49166946970`)     │",
+                ],
+            );
+            let (span_l, url_l) =
+                find_url_in_terminal(&list_term, 1, 15).expect("hit markdown wrap");
+            assert_eq!(
+                url_l,
+                "https://github.com/xifan2333/ftty/actions/runs/49166946970"
+            );
+            assert_eq!(
+                span_l.segments,
+                vec![
+                    HyperlinkLineSpan {
+                        line: 0,
+                        start_col: 17,
+                        end_col: 45,
+                    },
+                    HyperlinkLineSpan {
+                        line: 1,
+                        start_col: 11,
+                        end_col: 39,
+                    },
+                ]
+            );
+        }
+
+        #[test]
+        fn test_find_url_hard_wrap_false_positive_guards() {
+            // 1. Consecutive URL list must NEVER be glued together.
+            let mut list = Terminal::new(36, 3, 0);
+            draw_cup_rows(
+                &mut list,
+                &[
+                    "│https://example.com/aaaaaaaaaaaaaa│",
+                    "│https://example.com/bbbbbbbbbbbbbb│",
+                ],
+            );
+            let (_, url_top) = find_url_in_terminal(&list, 0, 5).expect("hit top url");
+            let (_, url_bot) = find_url_in_terminal(&list, 1, 5).expect("hit bot url");
+            assert_eq!(url_top, "https://example.com/aaaaaaaaaaaaaa");
+            assert_eq!(url_bot, "https://example.com/bbbbbbbbbbbbbb");
+
+            // 2. Horizontal pane divider must stop scanning.
+            let mut stacked = Terminal::new(36, 4, 0);
+            draw_cup_rows(
+                &mut stacked,
+                &[
+                    "│https://example.com/aaaaaaaaaaaaaa│",
+                    "├──────────────────────────────────┤",
+                    "│bbbbbbbbbbbbbbbb                  │",
+                ],
+            );
+            let (_, url_above) = find_url_in_terminal(&stacked, 0, 5).expect("hit above border");
+            assert_eq!(url_above, "https://example.com/aaaaaaaaaaaaaa");
+            assert_eq!(find_url_in_terminal(&stacked, 2, 5), None);
+
+            // 3. Flush row ending with a URL followed by space at col 0 of next row must NOT join.
+            let mut spaced = Terminal::new(32, 3, 0);
+            draw_cup_rows(
+                &mut spaced,
+                &[
+                    "│Check https://example.com/docs│",
+                    "│ for more information         │",
+                ],
+            );
+            let (_, url_spaced) = find_url_in_terminal(&spaced, 0, 10).expect("hit spaced url");
+            assert_eq!(url_spaced, "https://example.com/docs");
+            assert_eq!(find_url_in_terminal(&spaced, 1, 3), None);
+
+            // 4. Non-full-width row (trailing spaces inside pane) must NOT join with next row.
+            let mut short = Terminal::new(36, 3, 0);
+            draw_cup_rows(
+                &mut short,
+                &[
+                    "│https://example.com/docs          │",
+                    "│continued                         │",
+                ],
+            );
+            let (_, url_short) = find_url_in_terminal(&short, 0, 10).expect("hit short url");
+            assert_eq!(url_short, "https://example.com/docs");
+            assert_eq!(find_url_in_terminal(&short, 1, 2), None);
+        }
+
+        #[test]
+        fn test_find_url_nested_parens_and_ipv6() {
+            let cases = [
+                (
+                    "fn https://example.com/fn(a(b)) done",
+                    6,
+                    "https://example.com/fn(a(b))",
+                ),
+                (
+                    "(https://example.com/fn(a(b)))",
+                    6,
+                    "https://example.com/fn(a(b))",
+                ),
+                (
+                    "(https://example.com/a)trailing",
+                    6,
+                    "https://example.com/a",
+                ),
+                (
+                    "curl http://[::1]:8080/health ok",
+                    10,
+                    "http://[::1]:8080/health",
+                ),
+                (
+                    "see https://example.com/it's/ok.",
+                    10,
+                    "https://example.com/it's/ok",
+                ),
+            ];
+            for (line, col, expected) in cases {
+                let mut term = Terminal::new(60, 1, 0);
+                term.process_bytes(line.as_bytes());
+                let (_, url) = find_url_in_terminal(&term, 0, col).expect("hit url");
+                assert_eq!(url, expected);
+            }
+        }
+
+        #[test]
+        fn test_osc8_multiline_hover_span_soft_and_pane_wrapped() {
+            // 1. Soft-wrapped OSC 8 hyperlink across 2 rows.
+            let mut soft = Terminal::new(12, 2, 0);
+            soft.process_bytes(
+                b"Go \x1b]8;;https://ftty.org/docs\x1b\\wrapped-link-text\x1b]8;;\x1b\\ ok",
+            );
+            let (span0, uri0) =
+                find_osc8_hyperlink_in_terminal(&soft, 0, 0, 5).expect("osc8 row 0");
+            let (span1, uri1) =
+                find_osc8_hyperlink_in_terminal(&soft, 1, 1, 2).expect("osc8 row 1");
+            assert_eq!(uri0, "https://ftty.org/docs");
+            assert_eq!(uri1, "https://ftty.org/docs");
+            assert_eq!(span0, span1);
+            assert_eq!(
+                span0.segments,
+                vec![
+                    HyperlinkLineSpan {
+                        line: 0,
+                        start_col: 3,
+                        end_col: 11,
+                    },
+                    HyperlinkLineSpan {
+                        line: 1,
+                        start_col: 0,
+                        end_col: 7,
+                    },
+                ]
+            );
+
+            // 2. Hard-wrapped OSC 8 inside a herdr-style bordered pane.
+            let mut pane = Terminal::new(24, 3, 0);
+            draw_cup_rows(
+                &mut pane,
+                &[
+                    "│sb│See \x1b]8;;https://ftty.org\x1b\\first-half\x1b]8;;\x1b\\│",
+                    "│sb│\x1b]8;;https://ftty.org\x1b\\second\x1b]8;;\x1b\\        │",
+                ],
+            );
+            let (pspan, puri) =
+                find_osc8_hyperlink_in_terminal(&pane, 1, 1, 5).expect("osc8 pane row 1");
+            assert_eq!(puri, "https://ftty.org");
+            assert_eq!(
+                pspan.segments,
+                vec![
+                    HyperlinkLineSpan {
+                        line: 0,
+                        start_col: 8,
+                        end_col: 17,
+                    },
+                    HyperlinkLineSpan {
+                        line: 1,
+                        start_col: 4,
+                        end_col: 9,
+                    },
+                ]
+            );
+
+            // 3. Separate non-wrapped OSC 8 links with identical URI on adjacent rows stay distinct.
+            let mut separate = Terminal::new(30, 2, 0);
+            draw_cup_rows(
+                &mut separate,
+                &[
+                    "Click \x1b]8;;https://ftty.org\x1b\\here\x1b]8;;\x1b\\ now",
+                    "Also \x1b]8;;https://ftty.org\x1b\\here\x1b]8;;\x1b\\ too",
+                ],
+            );
+            let (sep_span, _) =
+                find_osc8_hyperlink_in_terminal(&separate, 0, 0, 7).expect("osc8 sep row 0");
+            assert_eq!(
+                sep_span.segments,
+                vec![HyperlinkLineSpan {
+                    line: 0,
+                    start_col: 6,
+                    end_col: 9,
+                }]
+            );
         }
     }
 }

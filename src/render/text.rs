@@ -458,9 +458,10 @@ fn draw_cell_decorations(
     let (fg_rgb, fg_alpha) = fg;
     let explicit_ul = cell.flags.contains(CellFlags::UNDERLINE);
     let hover_ul = (cell.has_hyperlink || cell.c != ' ')
-        && ctx.options.hovered_span.is_some_and(|span| {
-            span.line == abs_line && col >= span.start_col && col <= span.end_col
-        });
+        && ctx
+            .options
+            .hovered_span
+            .is_some_and(|span| span.contains(abs_line, col));
     if explicit_ul || hover_ul {
         let ul_rgb = cell.underline_color.unwrap_or(fg_rgb);
         let ul_color = PixmanColor::from_rgba(ul_rgb, fg_alpha);
