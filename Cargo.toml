@@ -49,6 +49,9 @@ wayland-protocols = { version = "0.32", features = [
 ] }
 xkbcommon = { version = "0.9", features = ["wayland"] }
 
+[build-dependencies]
+pkg-config = "0.3"
+
 [lints.rust]
 # `unsafe` is confined to the audited FFI modules (`render`, `pty`), which opt back in
 # with an explicit `allow` so every other module is guaranteed safe Rust.
