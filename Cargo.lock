@@ -136,7 +136,7 @@ dependencies = [
 
 [[package]]
 name = "ftty"
-version = "0.4.12"
+version = "0.5.0"
 dependencies = [
  "bitflags",
  "calloop",
