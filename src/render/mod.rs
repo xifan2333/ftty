@@ -348,4 +348,62 @@ mod tests {
         assert!(Renderer::new([100, 0]).is_err());
         assert!(Renderer::new([800, 600]).is_ok());
     }
+
+    #[test]
+    fn kitty_image_placement_composites_onto_shm_canvas() {
+        use std::collections::HashSet;
+
+        use crate::kitty::model::{ImageData, ImagePlacement};
+
+        let fonts = test_fonts();
+        let mut grid = Grid::new(4, 2, 0);
+        grid.cursor.visible = false;
+
+        let rgba = vec![
+            0x00, 0xFF, 0x00, 0xFF, // green
+            0x00, 0xFF, 0x00, 0xFF, // green
+            0x00, 0xFF, 0x00, 0xFF, // green
+            0x00, 0xFF, 0x00, 0xFF, // green
+        ];
+        grid.graphics
+            .add_image(ImageData::new(42, 2, 2, rgba), &HashSet::new());
+        grid.graphics.add_placement(ImagePlacement {
+            image_id: 42,
+            placement_id: 1,
+            line: 0,
+            col: 1,
+            cols: 2,
+            rows: 1,
+            z_index: 1,
+            ..ImagePlacement::default()
+        });
+
+        let (pixels, [w, _h]) = render_test_frame(&mut grid, &fonts, RenderOptions::default());
+        let cw = fonts.metrics.cell_width as usize;
+        let ch = fonts.metrics.cell_height as usize;
+        // Cell (0, 1) center must be pure green from the Kitty image placement.
+        let sample = pixels[(ch / 2) * (w as usize) + cw + (cw / 2)] & 0x00FF_FFFF;
+        assert_eq!(sample, 0x0000_FF00);
+    }
+
+    #[test]
+    fn procedural_box_drawing_lines_connect_to_cell_edges() {
+        let fonts = test_fonts();
+        let mut grid = Grid::new(3, 1, 0);
+        grid.cursor.visible = false;
+        grid.lines[0].cells[0].c = '\u{2500}';
+        grid.lines[0].cells[0].fg = Color::Rgb(0xFF, 0xFF, 0xFF);
+        grid.lines[0].cells[1].c = '\u{253C}';
+        grid.lines[0].cells[1].fg = Color::Rgb(0xFF, 0xFF, 0xFF);
+
+        let (pixels, [w, _h]) = render_test_frame(&mut grid, &fonts, RenderOptions::default());
+        let cw = fonts.metrics.cell_width as usize;
+        let ch = fonts.metrics.cell_height as usize;
+        let mid_y = ch / 2;
+        assert_eq!(pixels[mid_y * (w as usize)] & 0x00FF_FFFF, 0x00FF_FFFF);
+        assert_eq!(
+            pixels[mid_y * (w as usize) + cw + (cw / 2)] & 0x00FF_FFFF,
+            0x00FF_FFFF
+        );
+    }
 }
