@@ -2,7 +2,7 @@
 
 use crate::color::Rgb;
 use crate::grid::CursorShape;
-use crate::input::mouse::{MouseEncoding, MouseState};
+use crate::input::mouse::MouseState;
 use crate::theme::Theme;
 use crate::vt::{VtImageRef, VtRenderFrame, VtTerminal, VtTextCell};
 
@@ -213,13 +213,9 @@ impl Terminal {
 
     #[must_use]
     pub fn mouse_state(&self) -> MouseState {
-        let encoding = self.vt.mouse_encoding();
         MouseState {
             tracking: self.vt.mouse_tracking(),
-            encoding,
-            utf8_mode: encoding == MouseEncoding::Utf8,
-            sgr_mode: encoding == MouseEncoding::Sgr,
-            urxvt_mode: encoding == MouseEncoding::Urxvt,
+            encoding: self.vt.mouse_encoding(),
         }
     }
 

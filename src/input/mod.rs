@@ -351,12 +351,12 @@ mod tests {
         assert_eq!(release, None);
 
         // Enable DISAMBIGUATE (1)
-        handler.set_kitty_mode(KittyKeyboardFlags::DISAMBIGUATE, 1);
+        handler.kitty_flags = KittyKeyboardFlags::DISAMBIGUATE;
         let disambiguated_enter = handler.handle_key_event(28, true, false);
         assert_eq!(disambiguated_enter, Some(b"\x1b[13u".to_vec()));
 
-        // Enable REPORT_EVENT_TYPES (2) via union (mode 2)
-        handler.set_kitty_mode(KittyKeyboardFlags::REPORT_EVENT_TYPES, 2);
+        // Enable REPORT_EVENT_TYPES (2)
+        handler.kitty_flags |= KittyKeyboardFlags::REPORT_EVENT_TYPES;
         assert_eq!(
             handler.kitty_flags,
             KittyKeyboardFlags::DISAMBIGUATE | KittyKeyboardFlags::REPORT_EVENT_TYPES
@@ -367,25 +367,12 @@ mod tests {
 
         let release_enter = handler.handle_key_event(28, false, false);
         assert_eq!(release_enter, Some(b"\x1b[13;1:3u".to_vec()));
-
-        // Push and Pop stack
-        handler.push_kitty_flags(0);
-        assert_eq!(handler.kitty_flags, 0);
-        handler.pop_kitty_flags(1);
-        assert_eq!(
-            handler.kitty_flags,
-            KittyKeyboardFlags::DISAMBIGUATE | KittyKeyboardFlags::REPORT_EVENT_TYPES
-        );
-
-        // Popping empty stack resets to 0
-        handler.pop_kitty_flags(5);
-        assert_eq!(handler.kitty_flags, 0);
     }
 
     #[test]
     fn test_kitty_arrow_and_functional_keys_encoding() {
         let mut handler = KeyboardHandler::new();
-        handler.set_kitty_mode(KittyKeyboardFlags::DISAMBIGUATE, 1);
+        handler.kitty_flags = KittyKeyboardFlags::DISAMBIGUATE;
 
         // Arrow keys: Up (103), Down (108), Left (105), Right (106)
         assert_eq!(
@@ -442,7 +429,7 @@ mod tests {
         );
 
         // Release events with REPORT_EVENT_TYPES: Up release = \x1b[1;1:3A
-        handler.set_kitty_mode(KittyKeyboardFlags::REPORT_EVENT_TYPES, 2);
+        handler.kitty_flags |= KittyKeyboardFlags::REPORT_EVENT_TYPES;
         assert_eq!(
             handler.handle_key_event(103, false, false),
             Some(b"\x1b[1;1:3A".to_vec())
@@ -484,7 +471,7 @@ mod tests {
         assert_eq!(h.handle_key_event(30, false, false), None);
 
         // ---- REPORT_ALL_KEYS_AS_ESC (8) alone: every key CSI-encoded ----
-        h.set_kitty_mode(KittyKeyboardFlags::REPORT_ALL_KEYS_AS_ESC, 1);
+        h.kitty_flags = KittyKeyboardFlags::REPORT_ALL_KEYS_AS_ESC;
         // Plain 'a' -> \x1b[97u (crossterm parse_csi_u -> Char('a'))
         assert_eq!(
             h.handle_key_event(30, true, false),
@@ -499,10 +486,7 @@ mod tests {
         assert_eq!(h.handle_key_event(30, false, false), None);
 
         // ---- flags 11 (1|2|8): all keys + event types ----
-        h.set_kitty_mode(
-            KittyKeyboardFlags::DISAMBIGUATE | KittyKeyboardFlags::REPORT_EVENT_TYPES,
-            2,
-        );
+        h.kitty_flags |= KittyKeyboardFlags::DISAMBIGUATE | KittyKeyboardFlags::REPORT_EVENT_TYPES;
         assert_eq!(
             h.kitty_flags & KittyKeyboardFlags::REPORT_ALL_KEYS_AS_ESC,
             8
@@ -524,11 +508,7 @@ mod tests {
         // classic flags herdr pushes (DISAMBIGUATE | REPORT_EVENT_TYPES = 3) must
         // round-trip to crossterm's parse_csi_u as Char('a') + CONTROL. The codepoint
         // is 97 ('a'), NOT the control byte 0x01.
-        h.set_kitty_mode(0, 1);
-        h.set_kitty_mode(
-            KittyKeyboardFlags::DISAMBIGUATE | KittyKeyboardFlags::REPORT_EVENT_TYPES,
-            1,
-        );
+        h.kitty_flags = KittyKeyboardFlags::DISAMBIGUATE | KittyKeyboardFlags::REPORT_EVENT_TYPES;
         h.update_modifiers(4, 0, 0, 0); // Ctrl
         assert_eq!(
             h.handle_key_event(30, true, false),
@@ -537,14 +517,10 @@ mod tests {
         h.update_modifiers(0, 0, 0, 0);
 
         // Reset and test flags 15 (1|2|4|8): adds REPORT_ALTERNATE_KEYS ----
-        h.set_kitty_mode(0, 1);
-        h.set_kitty_mode(
-            KittyKeyboardFlags::DISAMBIGUATE
-                | KittyKeyboardFlags::REPORT_EVENT_TYPES
-                | KittyKeyboardFlags::REPORT_ALTERNATE_KEYS
-                | KittyKeyboardFlags::REPORT_ALL_KEYS_AS_ESC,
-            1,
-        );
+        h.kitty_flags = KittyKeyboardFlags::DISAMBIGUATE
+            | KittyKeyboardFlags::REPORT_EVENT_TYPES
+            | KittyKeyboardFlags::REPORT_ALTERNATE_KEYS
+            | KittyKeyboardFlags::REPORT_ALL_KEYS_AS_ESC;
         assert_eq!(h.kitty_flags, 15);
         // Plain 'a' press (no shift): \x1b[97u
         assert_eq!(
@@ -560,8 +536,7 @@ mod tests {
         h.update_modifiers(0, 0, 0, 0);
 
         // ---- Bug 2 regression: repeat without REPORT_EVENT_TYPES encodes as press ----
-        h.set_kitty_mode(0, 1);
-        h.set_kitty_mode(KittyKeyboardFlags::REPORT_ALL_KEYS_AS_ESC, 1);
+        h.kitty_flags = KittyKeyboardFlags::REPORT_ALL_KEYS_AS_ESC;
         // Under flag 8 alone, a repeat (is_repeat = true) must emit CSI u (\x1b[97u), NOT raw 'a'
         assert_eq!(
             h.handle_key_event(30, true, true),
@@ -571,25 +546,20 @@ mod tests {
         // ---- Bug 3 regression: standalone modifier keys under flag 8 ----
         // Standalone modifier keys MUST NOT emit escape codes under DISAMBIGUATE (1) or (1|2)
         // Aligns with Kitty specification: modifier events are only reported when REPORT_ALL_KEYS_AS_ESC (8) is set.
-        h.set_kitty_mode(0, 1);
-        h.set_kitty_mode(KittyKeyboardFlags::DISAMBIGUATE, 1);
+        h.kitty_flags = KittyKeyboardFlags::DISAMBIGUATE;
         assert_eq!(h.handle_key_event(42, true, false), None); // LeftShift
         assert_eq!(h.handle_key_event(29, true, false), None); // LeftControl
         assert_eq!(h.handle_key_event(56, true, false), None); // LeftAlt
         assert_eq!(h.handle_key_event(125, true, false), None); // LeftSuper
 
-        h.set_kitty_mode(
-            KittyKeyboardFlags::DISAMBIGUATE | KittyKeyboardFlags::REPORT_EVENT_TYPES,
-            1,
-        );
+        h.kitty_flags = KittyKeyboardFlags::DISAMBIGUATE | KittyKeyboardFlags::REPORT_EVENT_TYPES;
         assert_eq!(h.handle_key_event(42, true, false), None);
         assert_eq!(h.handle_key_event(29, true, false), None);
         assert_eq!(h.handle_key_event(56, true, false), None);
         assert_eq!(h.handle_key_event(125, true, false), None);
 
         // LeftShift is evdev 42 -> mapped to Kitty functional code 57441 under flag 8
-        h.set_kitty_mode(0, 1);
-        h.set_kitty_mode(KittyKeyboardFlags::REPORT_ALL_KEYS_AS_ESC, 1);
+        h.kitty_flags = KittyKeyboardFlags::REPORT_ALL_KEYS_AS_ESC;
         assert_eq!(
             h.handle_key_event(42, true, false),
             Some(b"\x1b[57441u".to_vec())
@@ -606,11 +576,8 @@ mod tests {
         h.update_modifiers(0, 0, 0, 0);
 
         // ---- Bug 5 regression: REPORT_ASSOCIATED_TEXT (flag 16) ----
-        h.set_kitty_mode(0, 1);
-        h.set_kitty_mode(
-            KittyKeyboardFlags::REPORT_ALL_KEYS_AS_ESC | KittyKeyboardFlags::REPORT_ASSOCIATED_TEXT,
-            1,
-        );
+        h.kitty_flags =
+            KittyKeyboardFlags::REPORT_ALL_KEYS_AS_ESC | KittyKeyboardFlags::REPORT_ASSOCIATED_TEXT;
         // 'a' press with flag 8|16 includes associated text 'a' (codepoint 97): \x1b[97;1;97u
         assert_eq!(
             h.handle_key_event(30, true, false),
@@ -618,15 +585,13 @@ mod tests {
         );
 
         // ---- flags 4 alone (REPORT_ALTERNATE_KEYS) is accepted in state ----
-        h.set_kitty_mode(0, 1);
-        h.set_kitty_mode(KittyKeyboardFlags::REPORT_ALTERNATE_KEYS, 1);
+        h.kitty_flags = KittyKeyboardFlags::REPORT_ALTERNATE_KEYS;
         assert_eq!(h.kitty_flags, 4);
         // With only flag 4 (no disambiguate/all_keys), plain 'a' falls back to legacy
         assert_eq!(h.handle_key_event(30, true, false), Some(b"a".to_vec()));
 
         // ---- flags 16 alone (REPORT_ASSOCIATED_TEXT) accepted, no crash ----
-        h.set_kitty_mode(0, 1);
-        h.set_kitty_mode(KittyKeyboardFlags::REPORT_ASSOCIATED_TEXT, 1);
+        h.kitty_flags = KittyKeyboardFlags::REPORT_ASSOCIATED_TEXT;
         assert_eq!(h.kitty_flags, 16);
         // Plain 'a' -> legacy (flag 16 doesn't force encoding)
         assert_eq!(h.handle_key_event(30, true, false), Some(b"a".to_vec()));
@@ -637,7 +602,7 @@ mod tests {
         // Regression: when herdr pushes flag 8 (REPORT_ALL_KEYS_AS_ESC), ftty must NOT
         // emit raw UTF-8 for plain keys (the cause of uncleanable screen marks).
         let mut h = KeyboardHandler::new();
-        h.set_kitty_mode(KittyKeyboardFlags::REPORT_ALL_KEYS_AS_ESC, 1);
+        h.kitty_flags = KittyKeyboardFlags::REPORT_ALL_KEYS_AS_ESC;
         // Evdev codes for 'a'..'e' (30..34): every one must be a CSI u sequence,
         // never a bare ASCII byte.
         for code in 30..=34 {
@@ -745,58 +710,6 @@ mod tests {
 
         fn sgr() -> MouseEncoding {
             MouseEncoding::Sgr
-        }
-
-        #[test]
-        fn private_modes_toggle_tracking_and_encoding() {
-            let mut state = MouseState::default();
-            assert!(!state.is_reporting());
-            assert!(state.apply_private_mode(1000, true));
-            assert_eq!(state.tracking, MouseTracking::Click);
-            assert!(state.is_reporting());
-            assert!(state.apply_private_mode(1006, true));
-            assert_eq!(state.encoding, MouseEncoding::Sgr);
-            assert!(state.apply_private_mode(1000, false));
-            assert!(!state.is_reporting());
-            assert!(state.apply_private_mode(1006, false));
-            assert_eq!(state.encoding, MouseEncoding::X10);
-
-            assert!(state.apply_private_mode(1002, true));
-            assert_eq!(state.tracking, MouseTracking::Drag);
-            assert!(state.apply_private_mode(1003, true));
-            assert_eq!(state.tracking, MouseTracking::Motion);
-            assert!(state.apply_private_mode(1005, true));
-            assert_eq!(state.encoding, MouseEncoding::Utf8);
-            assert!(state.apply_private_mode(1015, true));
-            assert_eq!(state.encoding, MouseEncoding::Urxvt);
-
-            // Cursor visibility and alternate screen modes are not mouse modes.
-            assert!(!state.apply_private_mode(25, true));
-            assert!(!state.apply_private_mode(1049, true));
-        }
-
-        #[test]
-        fn mode_resets_only_disable_matching_active_modes() {
-            let mut state = MouseState::default();
-            // Enable Drag (1002), then attempt to reset Click (1000)
-            state.apply_private_mode(1002, true);
-            assert_eq!(state.tracking, MouseTracking::Drag);
-            state.apply_private_mode(1000, false);
-            assert_eq!(
-                state.tracking,
-                MouseTracking::Drag,
-                "resetting 1000 must not disable 1002"
-            );
-
-            // Enable Sgr (1006), then attempt to reset Utf8 (1005)
-            state.apply_private_mode(1006, true);
-            assert_eq!(state.encoding, MouseEncoding::Sgr);
-            state.apply_private_mode(1005, false);
-            assert_eq!(
-                state.encoding,
-                MouseEncoding::Sgr,
-                "resetting 1005 must not revert 1006"
-            );
         }
 
         #[test]
@@ -1155,7 +1068,6 @@ mod tests {
             let mouse_mode = MouseState {
                 tracking: MouseTracking::Drag,
                 encoding: MouseEncoding::Sgr,
-                ..Default::default()
             };
             let ctx = make_ctx(&term, Modifiers::default(), mouse_mode, false);
 
