@@ -144,8 +144,8 @@ impl PointerController {
 
     /// Returns the currently hovered hyperlink span, if any.
     #[must_use]
-    pub fn hovered_span(&self) -> Option<HoveredHyperlinkSpan> {
-        self.hovered_span
+    pub fn hovered_span(&self) -> Option<&HoveredHyperlinkSpan> {
+        self.hovered_span.as_ref()
     }
 
     /// Returns the current mouse cursor shape.
@@ -546,21 +546,13 @@ fn hover_span_at(
 ) -> Option<HoveredHyperlinkSpan> {
     if let Some((start_col, end_col, _)) = ctx.terminal.hyperlink_span_at_viewport(screen_row, col)
     {
-        return Some(HoveredHyperlinkSpan {
-            line,
-            start_col,
-            end_col,
-        });
+        return Some(HoveredHyperlinkSpan::single_line(line, start_col, end_col));
     }
     if ctx.modifiers.ctrl
         && let Some((start_col, end_col, _)) =
             find_url_in_terminal(ctx.terminal, line, screen_row, col)
     {
-        return Some(HoveredHyperlinkSpan {
-            line,
-            start_col,
-            end_col,
-        });
+        return Some(HoveredHyperlinkSpan::single_line(line, start_col, end_col));
     }
     None
 }

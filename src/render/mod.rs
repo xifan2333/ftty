@@ -313,12 +313,24 @@ mod tests {
             cursor_begin: 0,
             cursor_end: 0,
         };
-        let options = RenderOptions::new([4, 4], Some(&preedit), Some(&selection))
-            .with_hovered_span(Some(HoveredHyperlinkSpan {
+        let hovered = HoveredHyperlinkSpan::from_segments(vec![
+            colors::HyperlinkLineSpan {
                 line: 0,
                 start_col: 0,
                 end_col: 1,
-            }));
+            },
+            colors::HyperlinkLineSpan {
+                line: 1,
+                start_col: 0,
+                end_col: 1,
+            },
+        ])
+        .expect("non-empty span");
+        assert!(hovered.contains(0, 1));
+        assert!(hovered.contains(1, 0));
+        assert!(!hovered.contains(0, 2));
+        let options = RenderOptions::new([4, 4], Some(&preedit), Some(&selection))
+            .with_hovered_span(Some(&hovered));
 
         let (pixels, _) = render_test_frame(&mut term, &fonts, options);
         let bg = rgb_word(term.theme.default_bg());
