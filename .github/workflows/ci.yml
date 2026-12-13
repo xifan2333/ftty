@@ -47,6 +47,9 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      - name: Fetch prebuilt static libghostty-vt
+        run: bash scripts/fetch-libghostty-vt.sh
+
       - name: Check code formatting
         run: cargo fmt --all -- --check
 

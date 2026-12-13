@@ -1,19 +1,22 @@
-//! Pixman + `fcft` cell-grid rendering: backgrounds, glyphs, ligatures, decorations, cursor, IME.
+//! Pixman + `fcft` rendering of `libghostty-vt` [`VtRenderFrame`] snapshots.
 
-use crate::color::{Color, Rgb};
+use crate::color::Rgb;
 use crate::font::{CellMetrics, FcftGlyphRef, FontManager};
-use crate::grid::{Cell, CellFlags, CursorShape, Grid, Row};
+use crate::grid::{CellFlags, CursorShape};
 use crate::input::ime::Preedit;
-use crate::width::KITTY_PLACEHOLDER;
+use crate::vt::{VtRenderCell, VtRenderFrame, VtRenderRow};
 
-use super::colors::{ColorScheme, RenderOptions};
+use super::colors::RenderOptions;
 use super::pixman_ffi::{PIXMAN_OP_OVER, PIXMAN_OP_SRC, PixmanColor, PixmanImage};
 use super::procedural::{GlyphRect, is_procedural_glyph, render_procedural_glyph};
 
 /// Selection highlight tint (`#5973b2` at 50% alpha).
 pub const SELECTION_COLOR: (Rgb, u8) = (Rgb::new(89, 115, 179), 128);
 
-pub(crate) fn visible_glyph(cell: &Cell) -> bool {
+/// Kitty Unicode placeholder code point (`U+10EEEE`), never drawn as text.
+const KITTY_PLACEHOLDER: char = '\u{10EEEE}';
+
+pub(crate) fn visible_glyph(cell: &VtRenderCell) -> bool {
     cell.c != ' '
         && cell.c != KITTY_PLACEHOLDER
         && !cell
@@ -21,7 +24,6 @@ pub(crate) fn visible_glyph(cell: &Cell) -> bool {
             .intersects(CellFlags::HIDDEN | CellFlags::WIDE_CHAR_SPACER | CellFlags::WRAP_SPACER)
 }
 
-/// Symbols that participate in programming ligatures (Fira Code / JetBrains Mono style).
 fn is_ligature_symbol(c: char) -> bool {
     matches!(
         c,
@@ -49,30 +51,30 @@ fn is_ligature_symbol(c: char) -> bool {
     )
 }
 
-fn is_ligature_candidate(cell: &Cell, line: &Row, col: usize) -> bool {
+fn is_ligature_candidate(cell: &VtRenderCell) -> bool {
     if cell
         .flags
         .intersects(CellFlags::HIDDEN | CellFlags::WIDE_CHAR | CellFlags::WIDE_CHAR_SPACER)
     {
         return false;
     }
-    is_ligature_symbol(cell.c) && line.cluster_text(col).is_none()
+    is_ligature_symbol(cell.c) && cell.cluster.is_none()
 }
 
 /// Returns the length (`>= 2`) of a contiguous same-style ASCII ligature symbol run starting at `col`.
 #[must_use]
-pub(crate) fn ascii_ligature_run(line: &Row, col: usize) -> Option<usize> {
+pub(crate) fn ascii_ligature_run(line: &VtRenderRow, col: usize) -> Option<usize> {
     let first = line.cells.get(col)?;
-    if !is_ligature_candidate(first, line, col) {
+    if !is_ligature_candidate(first) {
         return None;
     }
     let mut end = col + 1;
     while end < line.cells.len() {
         let cell = &line.cells[end];
-        if !is_ligature_candidate(cell, line, end)
+        if !is_ligature_candidate(cell)
             || cell.fg != first.fg
             || cell.flags != first.flags
-            || cell.hyperlink_id != first.hyperlink_id
+            || cell.has_hyperlink != first.has_hyperlink
         {
             break;
         }
@@ -81,45 +83,22 @@ pub(crate) fn ascii_ligature_run(line: &Row, col: usize) -> Option<usize> {
     (end - col >= 2).then_some(end - col)
 }
 
+/// Resolves the visible cursor position `(row, col, cell_width_span)` from `frame.cursor`.
 #[must_use]
-pub fn cell_colors(cell: &Cell, colors: ColorScheme<'_>) -> (Rgb, Rgb) {
-    let fg = cell
-        .fg
-        .to_rgb(colors.palette, colors.foreground, colors.background);
-    let bg = cell
-        .bg
-        .to_rgb(colors.palette, colors.foreground, colors.background);
-    if cell.flags.contains(CellFlags::REVERSE) {
-        (bg, fg)
-    } else {
-        (fg, bg)
-    }
-}
-
-/// Resolves the visible cursor position `(row, col, cell_width_span)` if the cursor is on screen.
-#[must_use]
-pub fn cursor_cell(grid: &Grid) -> Option<(usize, usize, usize)> {
-    if !grid.cursor.visible || grid.cursor.row >= grid.rows || grid.cols == 0 {
+pub fn cursor_cell(frame: &VtRenderFrame) -> Option<(usize, usize, usize)> {
+    if !frame.cursor.visible {
         return None;
     }
-    let row = if grid.viewport_offset == 0 {
-        grid.cursor.row
-    } else if grid.cursor.row + grid.viewport_offset < grid.rows {
-        grid.cursor.row + grid.viewport_offset
-    } else {
-        return None;
-    };
-
-    let mut col = grid.cursor.col.min(grid.cols - 1);
-    let line = grid.visible_line(row);
-    if col > 0
-        && col < line.cells.len()
-        && line.cells[col].flags.contains(CellFlags::WIDE_CHAR_SPACER)
-    {
+    let (row, mut col) = frame.cursor.viewport_pos?;
+    let line = frame.lines.get(row)?;
+    if col >= frame.cols {
+        col = frame.cols.saturating_sub(1);
+    }
+    if frame.cursor.wide_tail && col > 0 {
         col -= 1;
     }
     let width = if col < line.cells.len() && line.cells[col].flags.contains(CellFlags::WIDE_CHAR) {
-        2.min(grid.cols - col)
+        2.min(frame.cols.saturating_sub(col))
     } else {
         1
     };
@@ -128,8 +107,8 @@ pub fn cursor_cell(grid: &Grid) -> Option<(usize, usize, usize)> {
 
 #[derive(Clone, Copy)]
 pub struct FrameContext<'a> {
-    pub grid: &'a Grid,
-    pub colors: ColorScheme<'a>,
+    pub frame: &'a VtRenderFrame,
+    pub viewport_top_abs_line: usize,
     pub fonts: &'a FontManager,
     pub metrics: CellMetrics,
     pub options: RenderOptions<'a>,
@@ -144,9 +123,18 @@ struct CellRect {
     h: i32,
 }
 
-fn find_bg_span_end(cells: &[Cell], mut col: usize, bg: Rgb, colors: ColorScheme<'_>) -> usize {
+#[inline]
+fn effective_colors(cell: &VtRenderCell) -> (Rgb, Rgb) {
+    if cell.flags.contains(CellFlags::REVERSE) {
+        (cell.bg, cell.fg)
+    } else {
+        (cell.fg, cell.bg)
+    }
+}
+
+fn find_bg_span_end(cells: &[VtRenderCell], mut col: usize, bg: Rgb) -> usize {
     while col < cells.len() {
-        let (_, next_bg) = cell_colors(&cells[col], colors);
+        let (_, next_bg) = effective_colors(&cells[col]);
         if next_bg != bg {
             break;
         }
@@ -157,29 +145,32 @@ fn find_bg_span_end(cells: &[Cell], mut col: usize, bg: Rgb, colors: ColorScheme
 
 /// Fills all non-default cell backgrounds, selection highlight, and block cursor on one row.
 pub fn draw_row_backgrounds(dst: &mut PixmanImage<'_>, row: usize, ctx: &FrameContext<'_>) {
+    let Some(line) = ctx.frame.lines.get(row) else {
+        return;
+    };
     let cw = ctx.metrics.cell_width as i32;
     let ch = ctx.metrics.cell_height as i32;
     let pad_x = i32::from(ctx.options.padding[0]);
     let y = i32::from(ctx.options.padding[1]) + (row as i32) * ch;
-    let line = ctx.grid.visible_line(row);
+    let default_bg = ctx.frame.colors.background;
 
     let mut col = 0;
     while col < line.cells.len() {
-        let (_, bg) = cell_colors(&line.cells[col], ctx.colors);
-        if bg == ctx.colors.background {
+        let (_, bg) = effective_colors(&line.cells[col]);
+        if bg == default_bg {
             col += 1;
             continue;
         }
-        let end = find_bg_span_end(&line.cells, col + 1, bg, ctx.colors);
+        let end = find_bg_span_end(&line.cells, col + 1, bg);
         let sx = pad_x + (col as i32) * cw;
         let span_w = ((end - col) as i32) * cw;
         dst.fill_rect(PIXMAN_OP_SRC, PixmanColor::from_rgb(bg), sx, y, span_w, ch);
         col = end;
     }
 
-    let abs_line = ctx.grid.scrollback.len() + row - ctx.grid.viewport_offset();
+    let abs_line = ctx.viewport_top_abs_line + row;
     if let Some(selection) = ctx.options.selection
-        && let Some((start_col, end_col)) = selection.line_span(abs_line, ctx.grid.cols)
+        && let Some((start_col, end_col)) = selection.line_span(abs_line, ctx.frame.cols)
     {
         let sx = pad_x + (start_col as i32) * cw;
         let span_w = ((end_col - start_col + 1) as i32) * cw;
@@ -196,12 +187,12 @@ pub fn draw_row_backgrounds(dst: &mut PixmanImage<'_>, row: usize, ctx: &FrameCo
 
     if let Some((r, c, width)) = ctx.cursor
         && r == row
-        && ctx.grid.cursor.shape == CursorShape::Block
+        && ctx.frame.cursor.shape == CursorShape::Block
     {
         let x = pad_x + (c as i32) * cw;
         dst.fill_rect(
             PIXMAN_OP_SRC,
-            PixmanColor::from_rgb(ctx.colors.foreground),
+            PixmanColor::from_rgb(ctx.frame.colors.foreground),
             x,
             y,
             (width as i32) * cw,
@@ -210,9 +201,9 @@ pub fn draw_row_backgrounds(dst: &mut PixmanImage<'_>, row: usize, ctx: &FrameCo
     }
 }
 
-fn cell_foreground_rgba(cell: &Cell, colors: ColorScheme<'_>, under_block: bool) -> (Rgb, u8) {
-    let (fg, _) = cell_colors(cell, colors);
-    let rgb = if under_block { colors.background } else { fg };
+fn cell_foreground_rgba(cell: &VtRenderCell, default_bg: Rgb, under_block: bool) -> (Rgb, u8) {
+    let (fg, _) = effective_colors(cell);
+    let rgb = if under_block { default_bg } else { fg };
     let alpha = if cell.flags.contains(CellFlags::DIM) {
         153
     } else {
@@ -259,8 +250,7 @@ fn draw_cluster_glyphs(
     text: &str,
     flags: CellFlags,
     rect: CellRect,
-    fg_rgb: Rgb,
-    fg_alpha: u8,
+    fg: (Rgb, u8),
     ctx: &FrameContext<'_>,
 ) -> bool {
     let cps: Vec<u32> = text.chars().map(|c| c as u32).collect();
@@ -276,7 +266,7 @@ fn draw_cluster_glyphs(
         let mut pen_x = rect.x;
         for idx in 0..grapheme.len() {
             if let Some(glyph) = grapheme.get(idx) {
-                composite_fcft_glyph(dst, glyph, pen_x, baseline_y, rect, fg_rgb, fg_alpha);
+                composite_fcft_glyph(dst, glyph, pen_x, baseline_y, rect, fg.0, fg.1);
                 pen_x += glyph.advance_x();
             }
         }
@@ -286,15 +276,13 @@ fn draw_cluster_glyphs(
 
 fn draw_single_cell_glyph(
     dst: &mut PixmanImage<'_>,
-    cell: &Cell,
-    cluster: Option<&str>,
+    cell: &VtRenderCell,
     rect: CellRect,
-    fg_rgb: Rgb,
-    fg_alpha: u8,
+    fg: (Rgb, u8),
     ctx: &FrameContext<'_>,
 ) {
-    if let Some(text) = cluster
-        && draw_cluster_glyphs(dst, text, cell.flags, rect, fg_rgb, fg_alpha, ctx)
+    if let Some(text) = cell.cluster.as_deref()
+        && draw_cluster_glyphs(dst, text, cell.flags, rect, fg, ctx)
     {
         return;
     }
@@ -311,8 +299,8 @@ fn draw_single_cell_glyph(
                 w: rect.w,
                 h: rect.h,
             },
-            fg_rgb,
-            fg_alpha,
+            fg.0,
+            fg.1,
         )
     {
         return;
@@ -321,14 +309,14 @@ fn draw_single_cell_glyph(
     let baseline_y = rect.y + ctx.metrics.ascent;
     ctx.fonts.with_style_font(cell.flags, |font| {
         if let Some(glyph) = font.rasterize_char(cell.c, subpixel) {
-            composite_fcft_glyph(dst, glyph, rect.x, baseline_y, rect, fg_rgb, fg_alpha);
+            composite_fcft_glyph(dst, glyph, rect.x, baseline_y, rect, fg.0, fg.1);
         }
     });
 }
 
 fn draw_ligature_run(
     dst: &mut PixmanImage<'_>,
-    line: &Row,
+    line: &VtRenderRow,
     col: usize,
     len: usize,
     origin: (i32, i32),
@@ -336,7 +324,6 @@ fn draw_ligature_run(
     ctx: &FrameContext<'_>,
 ) -> bool {
     let (x, y) = origin;
-    let (fg_rgb, fg_alpha) = fg;
     let cps: Vec<u32> = line.cells[col..col + len]
         .iter()
         .map(|c| c.c as u32)
@@ -363,7 +350,7 @@ fn draw_ligature_run(
         let mut pen_x = x;
         for idx in 0..run.len() {
             if let Some((glyph, _cluster)) = run.get(idx) {
-                composite_fcft_glyph(dst, glyph, pen_x, baseline_y, rect, fg_rgb, fg_alpha);
+                composite_fcft_glyph(dst, glyph, pen_x, baseline_y, rect, fg.0, fg.1);
                 pen_x += glyph.advance_x();
             }
         }
@@ -380,8 +367,7 @@ fn draw_curly_underline(
     let step = 2i32;
     let mut px = 0i32;
     while px < rect.w {
-        let phase = (px / step) % 4;
-        let dy = match phase {
+        let dy = match (px / step) % 4 {
             0 => 0,
             1 | 3 => 1,
             _ => 2,
@@ -462,7 +448,7 @@ fn draw_underline(
 
 fn draw_cell_decorations(
     dst: &mut PixmanImage<'_>,
-    cell: &Cell,
+    cell: &VtRenderCell,
     pos: (usize, usize),
     rect: CellRect,
     fg: (Rgb, u8),
@@ -471,20 +457,12 @@ fn draw_cell_decorations(
     let (abs_line, col) = pos;
     let (fg_rgb, fg_alpha) = fg;
     let explicit_ul = cell.flags.contains(CellFlags::UNDERLINE);
-    let hover_ul = (cell.hyperlink_id.is_some() || cell.c != ' ')
+    let hover_ul = (cell.has_hyperlink || cell.c != ' ')
         && ctx.options.hovered_span.is_some_and(|span| {
             span.line == abs_line && col >= span.start_col && col <= span.end_col
         });
     if explicit_ul || hover_ul {
-        let ul_rgb = if cell.underline_color != Color::DefaultForeground {
-            cell.underline_color.to_rgb(
-                ctx.colors.palette,
-                ctx.colors.foreground,
-                ctx.colors.background,
-            )
-        } else {
-            fg_rgb
-        };
+        let ul_rgb = cell.underline_color.unwrap_or(fg_rgb);
         let ul_color = PixmanColor::from_rgba(ul_rgb, fg_alpha);
         draw_underline(dst, cell.flags, rect, ctx.metrics.ascent, ul_color);
     }
@@ -497,13 +475,13 @@ fn draw_cell_decorations(
 
 fn is_under_block_cursor(ctx: &FrameContext<'_>, row: usize, col: usize) -> bool {
     ctx.cursor.is_some_and(|(r, c, w)| {
-        r == row && ctx.grid.cursor.shape == CursorShape::Block && col >= c && col < c + w
+        r == row && ctx.frame.cursor.shape == CursorShape::Block && col >= c && col < c + w
     })
 }
 
 fn draw_run_decorations(
     dst: &mut PixmanImage<'_>,
-    line: &Row,
+    line: &VtRenderRow,
     abs_line: usize,
     col_span: (usize, usize),
     row_origin: (i32, i32),
@@ -528,12 +506,15 @@ fn draw_run_decorations(
 
 /// Draws all glyphs, ligatures, procedural box/block elements, and text decorations on one row.
 pub fn draw_row_foregrounds(dst: &mut PixmanImage<'_>, row: usize, ctx: &FrameContext<'_>) {
+    let Some(line) = ctx.frame.lines.get(row) else {
+        return;
+    };
     let cw = ctx.metrics.cell_width as i32;
     let ch = ctx.metrics.cell_height as i32;
     let pad_x = i32::from(ctx.options.padding[0]);
     let y = i32::from(ctx.options.padding[1]) + (row as i32) * ch;
-    let abs_line = ctx.grid.scrollback.len() + row - ctx.grid.viewport_offset();
-    let line = ctx.grid.visible_line(row);
+    let abs_line = ctx.viewport_top_abs_line + row;
+    let default_bg = ctx.frame.colors.background;
 
     let mut col = 0;
     while col < line.cells.len() {
@@ -551,7 +532,7 @@ pub fn draw_row_foregrounds(dst: &mut PixmanImage<'_>, row: usize, ctx: &FrameCo
             && let Some(run_len) = ascii_ligature_run(line, col)
             && !(col..col + run_len).any(|c| is_under_block_cursor(ctx, row, c))
         {
-            let fg = cell_foreground_rgba(cell, ctx.colors, false);
+            let fg = cell_foreground_rgba(cell, default_bg, false);
             let run_x = pad_x + (col as i32) * cw;
             if draw_ligature_run(dst, line, col, run_len, (run_x, y), fg, ctx) {
                 draw_run_decorations(dst, line, abs_line, (col, run_len), (pad_x, y), fg, ctx);
@@ -566,15 +547,14 @@ pub fn draw_row_foregrounds(dst: &mut PixmanImage<'_>, row: usize, ctx: &FrameCo
             1
         };
         let under_block = is_under_block_cursor(ctx, row, col);
-        let fg = cell_foreground_rgba(cell, ctx.colors, under_block);
+        let fg = cell_foreground_rgba(cell, default_bg, under_block);
         let rect = CellRect {
             x: pad_x + (col as i32) * cw,
             y,
             w: cw * span,
             h: ch,
         };
-        let cluster = line.cluster_text(col);
-        draw_single_cell_glyph(dst, cell, cluster, rect, fg.0, fg.1, ctx);
+        draw_single_cell_glyph(dst, cell, rect, fg, ctx);
         draw_cell_decorations(dst, cell, (abs_line, col), rect, fg, ctx);
         col += 1;
     }
@@ -590,8 +570,8 @@ pub fn draw_overlays(dst: &mut PixmanImage<'_>, ctx: &FrameContext<'_>) {
     if let Some((row, col, width)) = ctx.cursor {
         let x = pad_x + (col as i32) * cw;
         let y = pad_y + (row as i32) * ch;
-        let fg = PixmanColor::from_rgb(ctx.colors.foreground);
-        match ctx.grid.cursor.shape {
+        let fg = PixmanColor::from_rgb(ctx.frame.colors.foreground);
+        match ctx.frame.cursor.shape {
             CursorShape::Block => {}
             CursorShape::Beam => {
                 dst.fill_rect(PIXMAN_OP_SRC, fg, x, y, 2, ch);
@@ -624,8 +604,8 @@ fn draw_preedit(
     let y = i32::from(ctx.options.padding[1]) + (row as i32) * ch;
     let baseline_y = y + ctx.metrics.ascent;
     let subpixel = ctx.fonts.subpixel_mode();
-    let bg_color = PixmanColor::from_rgb(ctx.colors.background);
-    let fg_rgb = ctx.colors.foreground;
+    let bg_color = PixmanColor::from_rgb(ctx.frame.colors.background);
+    let fg_rgb = ctx.frame.colors.foreground;
     let ul_color = PixmanColor::from_rgb(fg_rgb);
 
     let mut cur_col = start_col;
@@ -633,10 +613,10 @@ fn draw_preedit(
         let char_cols = unicode_width::UnicodeWidthChar::width(c)
             .unwrap_or(1)
             .max(1);
-        if cur_col >= ctx.grid.cols {
+        if cur_col >= ctx.frame.cols {
             break;
         }
-        let span = char_cols.min(ctx.grid.cols - cur_col) as i32;
+        let span = char_cols.min(ctx.frame.cols - cur_col) as i32;
         let rect = CellRect {
             x: pad_x + (cur_col as i32) * cw,
             y,

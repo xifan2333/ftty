@@ -1,5 +1,5 @@
-//! Wayland `wl_shm` + `pixman` CPU terminal renderer with `fcft` glyph compositing
-//! and native Kitty Graphics Protocol image support.
+//! Wayland `wl_shm` + `pixman` CPU terminal renderer driven directly by `libghostty-vt`
+//! [`VtRenderFrame`] snapshots and `fcft` glyph compositing.
 
 use std::collections::HashMap;
 
@@ -11,7 +11,8 @@ use wayland_client::protocol::wl_surface::WlSurface;
 use crate::error::RenderError;
 use crate::event_loop::AppState;
 use crate::font::FontManager;
-use crate::grid::Grid;
+use crate::parser::Terminal;
+use crate::vt::VtImageLayer;
 
 mod colors;
 pub mod image;
@@ -20,10 +21,10 @@ pub mod procedural;
 pub mod shm;
 pub mod text;
 
-pub use colors::{ColorScheme, HoveredHyperlinkSpan, RenderOptions};
+pub use colors::{HoveredHyperlinkSpan, RenderOptions};
 pub use image::CachedImage;
 
-use image::{render_image_placements, render_unicode_placeholders, sync_cached_images};
+use image::{render_image_layer, sync_placement_images};
 use pixman_ffi::{PIXMAN_OP_SRC, PixmanColor, PixmanImage};
 use shm::{ShmBufferPool, checked_buffer_byte_len};
 use text::{FrameContext, cursor_cell, draw_overlays, draw_row_backgrounds, draw_row_foregrounds};
@@ -37,64 +38,86 @@ pub fn validate_dimensions([width, height]: [u32; 2]) -> Result<[u32; 2], Render
     Ok([width, height])
 }
 
-/// Renders one complete terminal frame directly into an `XRGB8888` pixel buffer.
-///
-/// This pure-CPU entrypoint is shared by the live Wayland `wl_shm` renderer and headless
-/// unit tests that inspect rendered pixels without a Wayland compositor.
+/// Renders one complete terminal frame from `terminal` directly into an `XRGB8888` pixel buffer.
 ///
 /// # Errors
 /// Returns [`RenderError::InvalidDimensions`] when `size` is invalid or `pixels` is too small.
-pub fn render_grid_to_pixels(
+pub fn render_terminal_to_pixels(
     pixels: &mut [u32],
     size: [u32; 2],
-    grid: &mut Grid,
-    colors: ColorScheme<'_>,
+    terminal: &mut Terminal,
     fonts: &FontManager,
     images: &mut HashMap<u32, CachedImage>,
     options: RenderOptions<'_>,
 ) -> Result<(), RenderError> {
     let [width, height] = validate_dimensions(size)?;
-    sync_cached_images(images, &mut grid.graphics);
+    let frame = terminal.snapshot_frame();
+    let (_, viewport_top_abs_line, _) = terminal.vt.scrollbar();
+    sync_placement_images(images, terminal, &frame.images);
 
     let mut dst = PixmanImage::from_xrgb8888_mut(pixels, width, height)
         .ok_or(RenderError::InvalidDimensions(width, height))?;
 
-    // Pass 0: clear entire surface with default background color.
-    let bg = PixmanColor::from_rgb(colors.background);
+    // Pass 0: clear entire surface with active terminal background color.
+    let bg = PixmanColor::from_rgb(frame.colors.background);
     dst.fill_rect(PIXMAN_OP_SRC, bg, 0, 0, width as i32, height as i32);
 
+    let grid_size = (frame.cols, frame.rows);
     let ctx = FrameContext {
-        grid,
-        colors,
+        frame: &frame,
+        viewport_top_abs_line,
         fonts,
         metrics: fonts.metrics,
         options,
-        cursor: cursor_cell(grid),
+        cursor: cursor_cell(&frame),
     };
 
-    // Pass 1: cell backgrounds, selection highlight, and block cursor.
-    for row in 0..grid.rows {
+    // Pass 1: Kitty placements below cell backgrounds.
+    render_image_layer(
+        &mut dst,
+        images,
+        &frame.images,
+        VtImageLayer::BelowBackground,
+        grid_size,
+        fonts.metrics,
+        options,
+    );
+
+    // Pass 2: cell backgrounds, selection highlight, and block cursor.
+    for row in 0..frame.rows {
         draw_row_backgrounds(&mut dst, row, &ctx);
     }
 
-    // Pass 2: Kitty graphics placements behind text (z < 0).
-    render_image_placements(&mut dst, images, grid, true, fonts.metrics, options);
+    // Pass 3: Kitty placements above backgrounds and below text.
+    render_image_layer(
+        &mut dst,
+        images,
+        &frame.images,
+        VtImageLayer::BelowText,
+        grid_size,
+        fonts.metrics,
+        options,
+    );
 
-    // Pass 3: glyphs, ligatures, procedural box/block characters, underlines, strikethrough.
-    for row in 0..grid.rows {
+    // Pass 4: glyphs, ligatures, procedural box/block characters, decorations.
+    for row in 0..frame.rows {
         draw_row_foregrounds(&mut dst, row, &ctx);
     }
 
-    // Pass 4: beam/underline cursor and inline IME preedit overlay.
+    // Pass 5: beam/underline cursor and inline IME preedit overlay.
     draw_overlays(&mut dst, &ctx);
 
-    // Pass 5: Kitty graphics placements above text (z >= 0) and Unicode placeholders.
-    render_image_placements(&mut dst, images, grid, false, fonts.metrics, options);
-    render_unicode_placeholders(&mut dst, images, grid, fonts.metrics, options);
+    // Pass 6: Kitty placements above text (z >= 0) and virtual/placeholder placements.
+    render_image_layer(
+        &mut dst,
+        images,
+        &frame.images,
+        VtImageLayer::AboveText,
+        grid_size,
+        fonts.metrics,
+        options,
+    );
 
-    for row in 0..grid.rows {
-        grid.visible_line(row).dirty.set(false);
-    }
     Ok(())
 }
 
@@ -141,17 +164,16 @@ impl Renderer {
         Ok(())
     }
 
-    /// Renders `grid` into the next free `wl_shm` buffer and stages it for [`Self::present`].
+    /// Renders `terminal` into the next free `wl_shm` buffer and stages it for [`Self::present`].
     ///
     /// # Errors
     /// Returns [`RenderError`] if SHM allocation or dimensions fail.
     #[allow(clippy::too_many_arguments)]
-    pub fn render_grid(
+    pub fn render_terminal(
         &mut self,
         shm: &WlShm,
         qh: &QueueHandle<AppState>,
-        grid: &mut Grid,
-        colors: ColorScheme<'_>,
+        terminal: &mut Terminal,
         fonts: &FontManager,
         size: [u32; 2],
         options: RenderOptions<'_>,
@@ -159,11 +181,10 @@ impl Renderer {
         let size = validate_dimensions(size)?;
         self.size = size;
         let slot = self.pool.acquire(shm, qh, size)?;
-        render_grid_to_pixels(
+        render_terminal_to_pixels(
             slot.pixels_mut(),
             size,
-            grid,
-            colors,
+            terminal,
             fonts,
             &mut self.images,
             options,
@@ -195,14 +216,13 @@ impl Renderer {
 mod tests {
     use std::collections::HashMap;
 
-    use crate::color::{Color, Rgb};
+    use crate::color::Rgb;
     use crate::font::FontManager;
-    use crate::grid::{CellFlags, CursorShape, Grid};
+    use crate::grid::CursorShape;
     use crate::input::ime::Preedit;
     use crate::input::selection::{Selection, SelectionPoint, SelectionType};
-    use crate::theme::Theme;
+    use crate::parser::Terminal;
 
-    use super::image::build_low24_index;
     use super::text::ascii_ligature_run;
     use super::*;
 
@@ -211,26 +231,17 @@ mod tests {
     }
 
     fn render_test_frame(
-        grid: &mut Grid,
+        term: &mut Terminal,
         fonts: &FontManager,
         options: RenderOptions<'_>,
     ) -> (Vec<u32>, [u32; 2]) {
-        let theme = Theme::default();
-        let colors = ColorScheme::from(&theme);
-        let w = (grid.cols as u32) * fonts.metrics.cell_width + u32::from(options.padding[0]) * 2;
-        let h = (grid.rows as u32) * fonts.metrics.cell_height + u32::from(options.padding[1]) * 2;
+        let w = (term.cols() as u32) * fonts.metrics.cell_width + u32::from(options.padding[0]) * 2;
+        let h =
+            (term.rows() as u32) * fonts.metrics.cell_height + u32::from(options.padding[1]) * 2;
         let mut pixels = vec![0u32; (w as usize) * (h as usize)];
         let mut images = HashMap::new();
-        render_grid_to_pixels(
-            &mut pixels,
-            [w, h],
-            grid,
-            colors,
-            fonts,
-            &mut images,
-            options,
-        )
-        .expect("render frame");
+        render_terminal_to_pixels(&mut pixels, [w, h], term, fonts, &mut images, options)
+            .expect("render frame");
         (pixels, [w, h])
     }
 
@@ -241,13 +252,11 @@ mod tests {
     #[test]
     fn renders_default_background_and_visible_text_pixels() {
         let fonts = test_fonts();
-        let mut grid = Grid::new(10, 2, 0);
-        grid.cursor.visible = false;
-        grid.lines[0].cells[0].c = 'H';
-        grid.lines[0].cells[1].c = 'i';
+        let mut term = Terminal::new(10, 2, 0);
+        term.process_bytes(b"\x1b[?25lHi");
 
-        let (pixels, _) = render_test_frame(&mut grid, &fonts, RenderOptions::default());
-        let bg = rgb_word(Theme::default().default_bg());
+        let (pixels, _) = render_test_frame(&mut term, &fonts, RenderOptions::default());
+        let bg = rgb_word(term.theme.default_bg());
         let non_bg = pixels
             .iter()
             .filter(|&&px| (px & 0x00FF_FFFF) != bg)
@@ -258,31 +267,26 @@ mod tests {
     #[test]
     fn hidden_text_stays_background_and_reverse_swaps_colors() {
         let fonts = test_fonts();
-        let mut grid = Grid::new(4, 1, 0);
-        grid.cursor.visible = false;
-        grid.lines[0].cells[0].c = 'X';
-        grid.lines[0].cells[0].flags = CellFlags::HIDDEN;
+        let mut term = Terminal::new(4, 1, 0);
+        term.process_bytes(b"\x1b[?25l\x1b[8mX");
 
-        let (pixels, _) = render_test_frame(&mut grid, &fonts, RenderOptions::default());
-        let bg = rgb_word(Theme::default().default_bg());
+        let (pixels, _) = render_test_frame(&mut term, &fonts, RenderOptions::default());
+        let bg = rgb_word(term.theme.default_bg());
         assert!(pixels.iter().all(|&px| (px & 0x00FF_FFFF) == bg));
 
-        grid.lines[0].cells[0].c = ' ';
-        grid.lines[0].cells[0].flags = CellFlags::REVERSE;
-        let (rev_pixels, _) = render_test_frame(&mut grid, &fonts, RenderOptions::default());
-        let fg = rgb_word(Theme::default().default_fg());
+        term.process_bytes(b"\x1b[0m\x1b[H\x1b[7m ");
+        let (rev_pixels, _) = render_test_frame(&mut term, &fonts, RenderOptions::default());
+        let fg = rgb_word(term.theme.default_fg());
         assert_eq!(rev_pixels[0] & 0x00FF_FFFF, fg);
     }
 
     #[test]
     fn procedural_full_block_fills_entire_cell_without_gaps() {
         let fonts = test_fonts();
-        let mut grid = Grid::new(2, 1, 0);
-        grid.cursor.visible = false;
-        grid.lines[0].cells[0].c = '\u{2588}';
-        grid.lines[0].cells[0].fg = Color::Rgb(0xFF, 0x00, 0x00);
+        let mut term = Terminal::new(2, 1, 0);
+        term.process_bytes("\x1b[?25l\x1b[38;2;255;0;0m\u{2588}".as_bytes());
 
-        let (pixels, [w, _h]) = render_test_frame(&mut grid, &fonts, RenderOptions::default());
+        let (pixels, [w, _h]) = render_test_frame(&mut term, &fonts, RenderOptions::default());
         let cw = fonts.metrics.cell_width as usize;
         let ch = fonts.metrics.cell_height as usize;
         assert_eq!(pixels[0] & 0x00FF_FFFF, 0x00FF_0000);
@@ -295,11 +299,9 @@ mod tests {
     #[test]
     fn renders_cursor_selection_decorations_and_preedit() {
         let fonts = test_fonts();
-        let mut grid = Grid::new(8, 2, 0);
-        grid.cursor.visible = true;
-        grid.cursor.shape = CursorShape::Beam;
-        grid.lines[0].cells[0].c = 'A';
-        grid.lines[0].cells[0].flags = CellFlags::UNDERLINE | CellFlags::STRIKETHROUGH;
+        let mut term = Terminal::new(8, 2, 0);
+        term.set_cursor_shape(CursorShape::Beam);
+        term.process_bytes(b"\x1b[4;9mA");
 
         let selection = Selection::new(
             SelectionPoint::new(0, 0),
@@ -318,8 +320,8 @@ mod tests {
                 end_col: 1,
             }));
 
-        let (pixels, _) = render_test_frame(&mut grid, &fonts, options);
-        let bg = rgb_word(Theme::default().default_bg());
+        let (pixels, _) = render_test_frame(&mut term, &fonts, options);
+        let bg = rgb_word(term.theme.default_bg());
         let lit = pixels
             .iter()
             .filter(|&&px| (px & 0x00FF_FFFF) != bg)
@@ -328,18 +330,13 @@ mod tests {
     }
 
     #[test]
-    fn ligature_run_detection_and_low24_index_precedence() {
-        let mut grid = Grid::new(10, 1, 0);
-        for (i, c) in "a==b".chars().enumerate() {
-            grid.lines[0].cells[i].c = c;
-        }
-        let line = grid.visible_line(0);
-        assert_eq!(ascii_ligature_run(line, 0), None);
-        assert_eq!(ascii_ligature_run(line, 1), Some(2));
-        assert_eq!(ascii_ligature_run(line, 3), None);
-
-        let index = build_low24_index([0x0100_0005, 0x0000_0005].into_iter());
-        assert_eq!(index.get(&5), Some(&5));
+    fn ligature_run_detection_works_on_vt_render_rows() {
+        let mut term = Terminal::new(10, 1, 0);
+        term.process_bytes(b"a==b");
+        let frame = term.snapshot_frame();
+        assert_eq!(ascii_ligature_run(&frame.lines[0], 0), None);
+        assert_eq!(ascii_ligature_run(&frame.lines[0], 1), Some(2));
+        assert_eq!(ascii_ligature_run(&frame.lines[0], 3), None);
     }
 
     #[test]
@@ -351,37 +348,22 @@ mod tests {
 
     #[test]
     fn kitty_image_placement_composites_onto_shm_canvas() {
-        use std::collections::HashSet;
-
-        use crate::kitty::model::{ImageData, ImagePlacement};
-
         let fonts = test_fonts();
-        let mut grid = Grid::new(4, 2, 0);
-        grid.cursor.visible = false;
+        let mut term = Terminal::new(4, 2, 0);
+        term.resize(
+            4,
+            2,
+            [
+                fonts.metrics.cell_width as u16,
+                fonts.metrics.cell_height as u16,
+            ],
+        );
+        // Hide cursor, move to col 2 (1-based), transmit 1x1 green RGBA pixel (0, 255, 0, 255 -> AAD/AP8= is wrong; [0,255,0,255] in base64 = "AP8A/w==")
+        term.process_bytes(b"\x1b[?25l\x1b[1;2H\x1b_Ga=T,f=32,s=1,v=1,i=42,c=2,r=1;AP8A/w==\x1b\\");
 
-        let rgba = vec![
-            0x00, 0xFF, 0x00, 0xFF, // green
-            0x00, 0xFF, 0x00, 0xFF, // green
-            0x00, 0xFF, 0x00, 0xFF, // green
-            0x00, 0xFF, 0x00, 0xFF, // green
-        ];
-        grid.graphics
-            .add_image(ImageData::new(42, 2, 2, rgba), &HashSet::new());
-        grid.graphics.add_placement(ImagePlacement {
-            image_id: 42,
-            placement_id: 1,
-            line: 0,
-            col: 1,
-            cols: 2,
-            rows: 1,
-            z_index: 1,
-            ..ImagePlacement::default()
-        });
-
-        let (pixels, [w, _h]) = render_test_frame(&mut grid, &fonts, RenderOptions::default());
+        let (pixels, [w, _h]) = render_test_frame(&mut term, &fonts, RenderOptions::default());
         let cw = fonts.metrics.cell_width as usize;
         let ch = fonts.metrics.cell_height as usize;
-        // Cell (0, 1) center must be pure green from the Kitty image placement.
         let sample = pixels[(ch / 2) * (w as usize) + cw + (cw / 2)] & 0x00FF_FFFF;
         assert_eq!(sample, 0x0000_FF00);
     }
@@ -389,14 +371,10 @@ mod tests {
     #[test]
     fn procedural_box_drawing_lines_connect_to_cell_edges() {
         let fonts = test_fonts();
-        let mut grid = Grid::new(3, 1, 0);
-        grid.cursor.visible = false;
-        grid.lines[0].cells[0].c = '\u{2500}';
-        grid.lines[0].cells[0].fg = Color::Rgb(0xFF, 0xFF, 0xFF);
-        grid.lines[0].cells[1].c = '\u{253C}';
-        grid.lines[0].cells[1].fg = Color::Rgb(0xFF, 0xFF, 0xFF);
+        let mut term = Terminal::new(3, 1, 0);
+        term.process_bytes("\x1b[?25l\x1b[38;2;255;255;255m\u{2500}\u{253C}".as_bytes());
 
-        let (pixels, [w, _h]) = render_test_frame(&mut grid, &fonts, RenderOptions::default());
+        let (pixels, [w, _h]) = render_test_frame(&mut term, &fonts, RenderOptions::default());
         let cw = fonts.metrics.cell_width as usize;
         let ch = fonts.metrics.cell_height as usize;
         let mid_y = ch / 2;

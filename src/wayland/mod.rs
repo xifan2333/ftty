@@ -201,7 +201,6 @@ mod tests {
     use wayland_protocols::xdg::shell::client::xdg_wm_base::XdgWmBase;
 
     use crate::event_loop::AppState;
-    use crate::input::mouse::{MouseEncoding, MouseTracking};
     use crate::input::selection::SelectionPoint;
     use crate::parser::Terminal;
     use crate::pty::Pty;
@@ -476,8 +475,8 @@ mod tests {
         write_words(&mut server, &[seat.id().protocol_id(), 12 << 16, 1]);
         dispatch_wire(&conn, &mut queue, &mut app);
 
-        app.session.terminal.mouse.tracking = MouseTracking::Drag;
-        app.session.terminal.mouse.encoding = MouseEncoding::Sgr;
+        // Enable DEC 1002 (drag tracking) + DEC 1006 (SGR encoding) via real VT sequences.
+        app.session.terminal.process_bytes(b"\x1b[?1002;1006h");
 
         let pointer = app.wayland.pointer.clone().expect("wl_pointer bound");
         let pointer_id = pointer.id().protocol_id();
@@ -502,7 +501,7 @@ mod tests {
         assert_eq!(app.last_serial, 9);
 
         // Turning tracking off hands the very same press back to local selection.
-        app.session.terminal.mouse.tracking = MouseTracking::Disabled;
+        app.session.terminal.process_bytes(b"\x1b[?1002l");
         app.pointer.mouse_reported = false;
         app.pointer.mouse_pos = [(cw * 2.5) + pad_x, (ch * 1.5) + pad_y];
         write_words(
@@ -517,89 +516,49 @@ mod tests {
 
     #[test]
     fn test_find_url_at_col() {
-        use crate::grid::Row;
-        use crate::input::pointer::find_url_at_col;
+        use crate::input::pointer::find_url_in_terminal;
 
-        let mut row = Row::new(50);
-        let s = "Check https://github.com/xifan2333/ftty. Great!";
-        for (i, c) in s.chars().enumerate() {
-            row.cells[i].c = c;
-        }
+        let mut term = Terminal::new(50, 1, 0);
+        term.process_bytes(b"Check https://github.com/xifan2333/ftty. Great!");
 
-        // Col 5 is on " " before URL -> None
-        assert_eq!(find_url_at_col(&row, 5), None);
-
-        // Col 10 is on "https://..." -> Some
-        let url_opt = find_url_at_col(&row, 10);
-        assert!(url_opt.is_some());
-        let (start, end, url) = url_opt.unwrap();
+        assert_eq!(find_url_in_terminal(&term, 0, 0, 5), None);
+        let (start, end, url) = find_url_in_terminal(&term, 0, 0, 10).expect("hit url");
         assert_eq!(url, "https://github.com/xifan2333/ftty");
         assert_eq!(start, 6);
         assert_eq!(end, 38);
-
-        // Col 45 is on "Great!" -> None
-        assert_eq!(find_url_at_col(&row, 45), None);
+        assert_eq!(find_url_in_terminal(&term, 0, 0, 45), None);
     }
 
     #[test]
     fn test_find_url_in_grid_wrapped_lines() {
-        use crate::grid::Grid;
-        use crate::input::pointer::find_url_in_grid;
+        use crate::input::pointer::find_url_in_terminal;
 
-        let mut grid = Grid::new(20, 2, 0);
-        for (i, c) in "https://example.com/".chars().enumerate() {
-            grid.lines[0].cells[i].c = c;
-        }
-        grid.lines[0].wrapped = true;
-        for (i, c) in "repo/page and more".chars().enumerate() {
-            grid.lines[1].cells[i].c = c;
-        }
+        let mut term = Terminal::new(20, 2, 0);
+        term.process_bytes(b"https://example.com/repo/page and more");
 
-        let hit0 = find_url_in_grid(&grid, 0, 0, 5);
-        assert!(hit0.is_some());
-        let (_, _, url0) = hit0.unwrap();
+        let (_, _, url0) = find_url_in_terminal(&term, 0, 0, 5).expect("hit row 0");
         assert_eq!(url0, "https://example.com/repo/page");
 
-        let hit1 = find_url_in_grid(&grid, 1, 1, 2);
-        assert!(hit1.is_some());
-        let (_, _, url1) = hit1.unwrap();
+        let (_, _, url1) = find_url_in_terminal(&term, 1, 1, 2).expect("hit row 1");
         assert_eq!(url1, "https://example.com/repo/page");
     }
 
     #[test]
     fn test_find_url_hidden_and_wide_char() {
-        use crate::grid::{CellFlags, Grid};
-        use crate::input::pointer::find_url_in_grid;
+        use crate::input::pointer::find_url_in_terminal;
 
-        let mut grid = Grid::new(30, 1, 0);
-        let prefix = "https://example.com/";
-        for (i, c) in prefix.chars().enumerate() {
-            grid.lines[0].cells[i].c = c;
-        }
-        grid.lines[0].cells[20].c = '文';
-        grid.lines[0].cells[20].flags = CellFlags::WIDE_CHAR;
-        grid.lines[0].cells[21].c = ' ';
-        grid.lines[0].cells[21].flags = CellFlags::WIDE_CHAR_SPACER;
+        let mut term = Terminal::new(30, 1, 0);
+        term.process_bytes("https://example.com/文".as_bytes());
 
-        // Col 5 is within "https://example.com/", which terminates before the wide CJK char '文'
-        let hit = find_url_in_grid(&grid, 0, 0, 5);
-        assert!(hit.is_some());
-        let (min_col, max_col, url) = hit.unwrap();
+        let (min_col, max_col, url) = find_url_in_terminal(&term, 0, 0, 5).expect("hit url");
         assert_eq!(url, "https://example.com/");
         assert_eq!(min_col, 0);
         assert_eq!(max_col, 19);
+        assert_eq!(find_url_in_terminal(&term, 0, 0, 20), None);
 
-        // Col 20 is on '文', which is non-ASCII text following the URL and must not be hit
-        assert_eq!(find_url_in_grid(&grid, 0, 0, 20), None);
-
-        let mut grid_hidden = Grid::new(30, 1, 0);
-        for (i, c) in "https://secret.com/page".chars().enumerate() {
-            grid_hidden.lines[0].cells[i].c = c;
-            if (8..=13).contains(&i) {
-                grid_hidden.lines[0].cells[i].flags = CellFlags::HIDDEN;
-            }
-        }
-        assert_eq!(find_url_in_grid(&grid_hidden, 0, 0, 2), None);
+        let mut hidden = Terminal::new(30, 1, 0);
+        hidden.process_bytes(b"https://\x1b[8msecret\x1b[0m.com/page");
+        assert_eq!(find_url_in_terminal(&hidden, 0, 0, 2), None);
     }
 
     #[test]
@@ -702,7 +661,7 @@ mod tests {
 
     #[test]
     fn adapter_module_paths_stay_reachable() {
-        use crate::input::pointer::{find_url_at_col, find_url_in_grid, x11_button_index};
+        use crate::input::pointer::{find_url_in_terminal, x11_button_index};
         use crate::wayland::clipboard::best_text_mime;
         use crate::wayland::window::WindowState as WindowModuleState;
 
@@ -713,8 +672,8 @@ mod tests {
             best_text_mime(&["text/plain".to_string()]),
             Some("text/plain")
         );
-        // The seat shim keeps re-exporting the pointer grid helpers.
-        let helpers = (find_url_at_col, find_url_in_grid, x11_button_index);
+        // The pointer module keeps re-exporting URL and button helpers.
+        let helpers = (find_url_in_terminal, x11_button_index);
         let _ = helpers;
     }
 

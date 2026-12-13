@@ -11,13 +11,10 @@ keywords = ["terminal", "wayland", "kitty-graphics", "minimalist", "emulator"]
 categories = ["command-line-utilities"]
 
 [dependencies]
-base64 = "0.23.1"
 bitflags = "2.8"
 calloop = { version = "0.14", features = ["signals"] }
 calloop-wayland-source = "0.4"
-flate2 = { version = "1.1.10", default-features = false, features = ["rust_backend"] }
 libc = "0.2"
-memchr = "2.7"
 nix = { version = "0.31", default-features = false, features = [
   "term",
   "process",
@@ -31,9 +28,7 @@ png = "0.18.1"
 regex = { version = "1.11", default-features = false, features = ["std", "perf", "unicode-perl"] }
 serde = { version = "1.0.229", features = ["derive"] }
 toml = "1.1.6"
-unicode-segmentation = "1.12"
 unicode-width = "0.2"
-vte = "0.15"
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = [
   "client",

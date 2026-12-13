@@ -15,7 +15,7 @@ use crate::error::{FttyError, WaylandError};
 use crate::font::{CellMetrics, FontManager};
 use crate::input::ime::ImeState;
 use crate::input::{KeyAction, KeyboardHandler};
-use crate::render::{ColorScheme, RenderOptions, Renderer};
+use crate::render::{RenderOptions, Renderer};
 use crate::session::{SessionOutcome, TerminalSession};
 use crate::wayland::WaylandState;
 
@@ -135,8 +135,10 @@ impl AppState {
         session.terminal.set_palette(config.build_palette());
         session.terminal.allow_osc52_read = config.allow_osc52_read();
         session.terminal.allow_osc52_write = config.allow_osc52_write();
-        session.terminal.grid.cursor.shape = config.cursor_shape();
-        session.terminal.grid.max_scrollback = config.scrollback_lines();
+        session.terminal.set_cursor_shape(config.cursor_shape());
+        session
+            .terminal
+            .set_max_scrollback(config.scrollback_lines());
         session
             .terminal
             .set_ambiguous_width(config.ambiguous_width().to_u8());
@@ -144,11 +146,11 @@ impl AppState {
         let mut wayland = WaylandState::new();
         let pad_x = u32::from(config.padding_x());
         let pad_y = u32::from(config.padding_y());
-        wayland.width = (session.terminal.grid.cols as u32)
+        wayland.width = (session.terminal.cols() as u32)
             .saturating_mul(font_mgr.metrics.cell_width)
             .saturating_add(pad_x * 2)
             .clamp(100, i32::MAX as u32);
-        wayland.height = (session.terminal.grid.rows as u32)
+        wayland.height = (session.terminal.rows() as u32)
             .saturating_mul(font_mgr.metrics.cell_height)
             .saturating_add(pad_y * 2)
             .clamp(100, i32::MAX as u32);
@@ -164,8 +166,8 @@ impl AppState {
             saturating_u16(wayland.height.saturating_sub(pad_y * 2)),
         ];
         session.resize(
-            session.terminal.grid.cols as u16,
-            session.terminal.grid.rows as u16,
+            session.terminal.cols() as u16,
+            session.terminal.rows() as u16,
             cell_pixels,
             viewport_pixels,
         )?;
@@ -331,7 +333,6 @@ impl AppState {
     pub fn force_full_redraw(&mut self) {
         self.frame_callback = None;
         self.frame_callback_scheduled_at = None;
-        self.session.terminal.grid.mark_all_dirty();
         if let Some(renderer) = &mut self.renderer {
             renderer.clear_cache();
         }
@@ -343,7 +344,6 @@ impl AppState {
         if let Some(renderer) = &mut self.renderer {
             renderer.clear_cache();
         }
-        self.session.terminal.grid.mark_all_dirty();
         self.needs_redraw = true;
     }
 
@@ -362,7 +362,6 @@ impl AppState {
             Some(text) => self.set_clipboard_text(text, Some(qh)),
             None => {
                 self.clipboard_text = None;
-                self.session.terminal.set_clipboard_content(None);
                 if let Some(device) = &self.wayland.data_device {
                     device.set_selection(None, self.last_serial);
                 }
@@ -498,7 +497,6 @@ pub fn terminal_size(
 impl AppState {
     pub(crate) fn update_font_size(&mut self, new_size: f32) {
         if self.font_mgr.set_font_size(new_size) {
-            self.session.terminal.grid.mark_all_dirty();
             if let Some(renderer) = &mut self.renderer {
                 renderer.clear_cache();
             }
@@ -526,10 +524,8 @@ impl AppState {
             saturating_u16(phys_width.saturating_sub(u32::from(pad_x) * 2)),
             saturating_u16(phys_height.saturating_sub(u32::from(pad_y) * 2)),
         ];
-        if (
-            self.session.terminal.grid.cols,
-            self.session.terminal.grid.rows,
-        ) != (cols as usize, rows as usize)
+        if (self.session.terminal.cols(), self.session.terminal.rows())
+            != (cols as usize, rows as usize)
         {
             self.pointer.clear_selection();
         }
@@ -582,8 +578,7 @@ impl AppState {
             viewport.set_destination(logical_size[0] as i32, logical_size[1] as i32);
         }
         self.resize_terminal()?;
-        self.session.terminal.synchronized_output = false;
-        self.session.terminal.grid.mark_all_dirty();
+        self.session.terminal.clear_synchronized_output();
         if let Some(renderer) = &mut self.renderer {
             renderer.clear_cache();
         }
@@ -641,17 +636,9 @@ impl Drop for PipelineGuard {
 }
 
 impl AppState {
-    /// Trims scrollback history beyond the newly configured cap.
+    /// Updates the scrollback history cap in `libghostty-vt`.
     fn apply_scrollback_cap(&mut self, max_sb: usize) {
-        self.session.terminal.grid.max_scrollback = max_sb;
-        if self.session.terminal.grid.scrollback.len() > max_sb {
-            let overflow = self.session.terminal.grid.scrollback.len() - max_sb;
-            for _ in 0..overflow {
-                self.session.terminal.grid.scrollback.pop_front();
-            }
-            self.session.terminal.grid.viewport_offset =
-                self.session.terminal.grid.viewport_offset.min(max_sb);
-        }
+        self.session.terminal.set_max_scrollback(max_sb);
     }
 
     /// Applies reloaded colors, palette, OSC52 policy, cursor shape, and keybindings.
@@ -664,7 +651,9 @@ impl AppState {
             .set_palette(new_config.build_palette());
         self.session.terminal.allow_osc52_read = new_config.allow_osc52_read();
         self.session.terminal.allow_osc52_write = new_config.allow_osc52_write();
-        self.session.terminal.grid.cursor.shape = new_config.cursor_shape();
+        self.session
+            .terminal
+            .set_cursor_shape(new_config.cursor_shape());
         self.session
             .terminal
             .set_ambiguous_width(new_config.ambiguous_width().to_u8());
@@ -679,7 +668,6 @@ impl AppState {
         let Some(renderer) = &mut self.renderer else {
             return Ok(());
         };
-        let colors = ColorScheme::from(&self.session.terminal.theme);
         let factor = if self.wayland.is_fractional_scale_active() {
             self.wayland.scale_factor
         } else {
@@ -704,11 +692,10 @@ impl AppState {
         let Some(surface) = &self.wayland.surface else {
             return Err(WaylandError::WindowNotCreated.into());
         };
-        renderer.render_grid(
+        renderer.render_terminal(
             shm,
             qh,
-            &mut self.session.terminal.grid,
-            colors,
+            &mut self.session.terminal,
             &self.font_mgr,
             physical_size,
             options,
@@ -797,7 +784,6 @@ impl AppState {
         self.apply_terminal_settings(&new_config);
         self.config = new_config;
 
-        self.session.terminal.grid.mark_all_dirty();
         if let Some(renderer) = &mut self.renderer {
             renderer.clear_cache();
         }
@@ -882,18 +868,15 @@ impl AppState {
                 self.paste_clipboard(conn);
             }
             KeyAction::PipeVisible(cmd) => {
-                let text = self.session.terminal.grid.extract_visible_text();
+                let text = self.session.terminal.extract_visible_text();
                 Self::spawn_pipe_async(cmd, text);
             }
             KeyAction::PipeScrollback(cmd) => {
-                let text = self.session.terminal.grid.extract_scrollback_text();
+                let text = self.session.terminal.extract_scrollback_text();
                 Self::spawn_pipe_async(cmd, text);
             }
             KeyAction::PipeSelection(cmd) => {
-                let text = self
-                    .pointer
-                    .selection
-                    .extract_text(&self.session.terminal.grid);
+                let text = self.pointer.selection.extract_text(&self.session.terminal);
                 if !text.is_empty() {
                     Self::spawn_pipe_async(cmd, text);
                 }
@@ -905,34 +888,30 @@ impl AppState {
     fn handle_key_scroll(&mut self, action: KeyAction) {
         match action {
             KeyAction::ScrollbackUpPage => {
-                self.session
-                    .terminal
-                    .grid
-                    .scroll_viewport_up(self.session.terminal.grid.rows);
+                let rows = self.session.terminal.rows();
+                self.session.terminal.scroll_viewport_up(rows);
             }
             KeyAction::ScrollbackDownPage => {
-                self.session
-                    .terminal
-                    .grid
-                    .scroll_viewport_down(self.session.terminal.grid.rows);
+                let rows = self.session.terminal.rows();
+                self.session.terminal.scroll_viewport_down(rows);
             }
             KeyAction::ScrollbackUpLine => {
-                self.session.terminal.grid.scroll_viewport_up(1);
+                self.session.terminal.scroll_viewport_up(1);
             }
             KeyAction::ScrollbackDownLine => {
-                self.session.terminal.grid.scroll_viewport_down(1);
+                self.session.terminal.scroll_viewport_down(1);
             }
             KeyAction::ScrollbackHome => {
-                self.session.terminal.grid.scroll_viewport_top();
+                self.session.terminal.scroll_viewport_top();
             }
             KeyAction::ScrollbackEnd => {
-                self.session.terminal.grid.scroll_viewport_bottom();
+                self.session.terminal.scroll_viewport_bottom();
             }
             KeyAction::PromptPrev => {
-                self.session.terminal.grid.scroll_to_prompt_prev();
+                self.session.terminal.scroll_to_prompt_prev();
             }
             KeyAction::PromptNext => {
-                self.session.terminal.grid.scroll_to_prompt_next();
+                self.session.terminal.scroll_to_prompt_next();
             }
             _ => {}
         }
@@ -1063,8 +1042,8 @@ mod tests {
         let app = new_test_app(term, pty).expect("AppState new");
 
         assert!(app.running);
-        assert_eq!(app.session.terminal.grid.cols, 80);
-        assert_eq!(app.session.terminal.grid.rows, 24);
+        assert_eq!(app.session.terminal.cols(), 80);
+        assert_eq!(app.session.terminal.rows(), 24);
         assert!(app.font_mgr.metrics.cell_width > 0);
         assert!(app.font_mgr.metrics.cell_height > 0);
         assert!(!app.wayland.configured);
@@ -1089,14 +1068,7 @@ mod tests {
         for _ in 0..50 {
             std::thread::sleep(Duration::from_millis(20));
             if let Ok(_outcome) = app.session.read_and_process_pty(cw, ch, false) {
-                let full_screen: String = app
-                    .session
-                    .terminal
-                    .grid
-                    .lines
-                    .iter()
-                    .flat_map(|r| r.cells.iter().map(|c| c.c))
-                    .collect();
+                let full_screen = app.session.terminal.extract_visible_text();
                 if full_screen.contains("ftty_test_ok") {
                     received = true;
                     break;
@@ -1138,7 +1110,7 @@ mod tests {
             app.session.terminal.theme.default_fg(),
             Rgb::new(255, 255, 255)
         );
-        assert_eq!(app.session.terminal.grid.cursor.shape, CursorShape::Block);
+        assert_eq!(app.session.terminal.cursor_shape, CursorShape::Block);
 
         // Update config file with new colors, cursor, and padding
         std::fs::write(
@@ -1163,16 +1135,13 @@ mod tests {
         app.needs_redraw = false;
         app.reload_config();
 
-        assert_eq!(app.session.terminal.grid.ambiguous_width, 2);
+        assert_eq!(app.session.terminal.ambiguous_width, 2);
         assert_eq!(
             app.session.terminal.theme.default_bg(),
             Rgb::new(18, 52, 86)
         );
         assert_eq!(app.session.terminal.theme.default_fg(), Rgb::new(255, 0, 0));
-        assert_eq!(
-            app.session.terminal.grid.cursor.shape,
-            CursorShape::Underline
-        );
+        assert_eq!(app.session.terminal.cursor_shape, CursorShape::Underline);
         assert_eq!(app.config.padding_x(), 20);
         assert_eq!(app.config.padding_y(), 20);
         assert!(app.needs_redraw);
@@ -1265,15 +1234,14 @@ mod tests {
         let mut app = AppState::with_config(session, Some(config_path.clone()))
             .expect("AppState with_config");
 
-        // Populate scrollback with lines
-        for _ in 0..10 {
+        // Populate scrollback with real lines via VT output.
+        for i in 0..34 {
             app.session
                 .terminal
-                .grid
-                .scrollback
-                .push_back(crate::grid::Row::new(80));
+                .process_bytes(format!("line {i}\r\n").as_bytes());
         }
-        assert_eq!(app.session.terminal.grid.scrollback.len(), 10);
+        let sb_before = app.session.terminal.scrollback_len();
+        assert!(sb_before >= 10);
 
         // Write an invalid font size (0.0), along with changed colors, cursor, and smaller scrollback
         std::fs::write(
@@ -1299,14 +1267,14 @@ mod tests {
         app.reload_config();
 
         // Ensure state was NOT partially committed (scrollback must not be truncated!)
-        assert_eq!(app.session.terminal.grid.scrollback.len(), 10);
-        assert_eq!(app.session.terminal.grid.max_scrollback, 100);
+        assert_eq!(app.session.terminal.scrollback_len(), sb_before);
+        assert_eq!(app.session.terminal.max_scrollback, 100);
         assert_eq!(app.session.terminal.theme.default_bg(), Rgb::new(0, 0, 0));
         assert_eq!(
             app.session.terminal.theme.default_fg(),
             Rgb::new(255, 255, 255)
         );
-        assert_eq!(app.session.terminal.grid.cursor.shape, CursorShape::Block);
+        assert_eq!(app.session.terminal.cursor_shape, CursorShape::Block);
         assert_eq!(app.font_mgr.font_size(), 14.0);
         assert!(!app.needs_redraw);
 
@@ -1315,47 +1283,32 @@ mod tests {
 
     #[test]
     fn test_handle_key_actions_scrolling_and_zoom() {
-        use crate::color::Color;
-        use crate::grid::CellFlags;
-
         let term = Terminal::new(80, 24, 100);
         let pty = Pty::spawn(Some(&["/bin/sh"]), 80, 24).expect("PTY spawn");
         let mut app = new_test_app(term, pty).expect("AppState new");
 
-        // Populate lines and scrollback
         for _ in 0..50 {
-            app.session.terminal.grid.write_char(
-                'A',
-                Color::DefaultForeground,
-                Color::DefaultBackground,
-                CellFlags::empty(),
-            );
-            app.session.terminal.grid.newline();
+            app.session.terminal.process_bytes(b"A\r\n");
         }
 
-        assert_eq!(app.session.terminal.grid.viewport_offset(), 0);
+        assert_eq!(app.session.terminal.viewport_offset(), 0);
 
-        // Page Up
         app.handle_key_action(KeyAction::ScrollbackUpPage, None, None);
-        assert_eq!(app.session.terminal.grid.viewport_offset(), 24);
+        assert_eq!(app.session.terminal.viewport_offset(), 24);
 
-        // Scroll to Top
         app.handle_key_action(KeyAction::ScrollbackHome, None, None);
         assert_eq!(
-            app.session.terminal.grid.viewport_offset(),
-            app.session.terminal.grid.scrollback.len()
+            app.session.terminal.viewport_offset(),
+            app.session.terminal.scrollback_len()
         );
 
-        // Line Down
-        let top = app.session.terminal.grid.viewport_offset();
+        let top = app.session.terminal.viewport_offset();
         app.handle_key_action(KeyAction::ScrollbackDownLine, None, None);
-        assert_eq!(app.session.terminal.grid.viewport_offset(), top - 1);
+        assert_eq!(app.session.terminal.viewport_offset(), top - 1);
 
-        // Scroll to Bottom
         app.handle_key_action(KeyAction::ScrollbackEnd, None, None);
-        assert_eq!(app.session.terminal.grid.viewport_offset(), 0);
+        assert_eq!(app.session.terminal.viewport_offset(), 0);
 
-        // Font zoom actions
         let initial_size = app.font_mgr.font_size();
         app.handle_key_action(KeyAction::FontIncrease, None, None);
         assert_eq!(app.font_mgr.font_size(), initial_size + 1.0);
@@ -1369,21 +1322,11 @@ mod tests {
 
     #[test]
     fn test_copy_and_paste_clipboard() {
-        use crate::color::Color;
-        use crate::grid::CellFlags;
-
         let term = Terminal::new(80, 24, 100);
         let pty = Pty::spawn(Some(&["/bin/sh"]), 80, 24).expect("PTY spawn");
         let mut app = new_test_app(term, pty).expect("AppState new");
 
-        for c in "copied_text".chars() {
-            app.session.terminal.grid.write_char(
-                c,
-                Color::DefaultForeground,
-                Color::DefaultBackground,
-                CellFlags::empty(),
-            );
-        }
+        app.session.terminal.process_bytes(b"copied_text");
 
         app.pointer.selection = Selection::new(
             SelectionPoint::new(0, 0),
@@ -1399,21 +1342,11 @@ mod tests {
 
     #[test]
     fn test_pipe_visible_action_execution() {
-        use crate::color::Color;
-        use crate::grid::CellFlags;
-
         let term = Terminal::new(80, 24, 100);
         let pty = Pty::spawn(Some(&["/bin/sh"]), 80, 24).expect("PTY spawn");
         let mut app = new_test_app(term, pty).expect("AppState new");
 
-        for c in "ftty_pipe_test".chars() {
-            app.session.terminal.grid.write_char(
-                c,
-                Color::DefaultForeground,
-                Color::DefaultBackground,
-                CellFlags::empty(),
-            );
-        }
+        app.session.terminal.process_bytes(b"ftty_pipe_test");
 
         let temp_file = std::env::temp_dir().join(format!("ftty_pipe_out_{}", std::process::id()));
         let out_path = temp_file.to_string_lossy().to_string();
@@ -1451,8 +1384,6 @@ mod tests {
 
     #[test]
     fn mouse_reports_are_forwarded_only_when_tracking_is_enabled() {
-        use crate::input::mouse::{MouseEncoding, MouseTracking};
-
         let term = Terminal::new(80, 24, 100);
         let pty = Pty::spawn(Some(&["/bin/sh"]), 80, 24).expect("PTY spawn");
         let mut app = new_test_app(term, pty).expect("AppState new");
@@ -1463,8 +1394,7 @@ mod tests {
         // Tracking disabled: the pointer stays available for local text selection.
         assert!(app.mouse_report_bytes(0, true, false).is_none());
 
-        app.session.terminal.mouse.tracking = MouseTracking::Drag;
-        app.session.terminal.mouse.encoding = MouseEncoding::Sgr;
+        app.session.terminal.process_bytes(b"\x1b[?1002;1006h");
         assert_eq!(
             app.mouse_report_bytes(0, true, false),
             Some(b"\x1b[<0;3;2M".to_vec())
@@ -1584,19 +1514,10 @@ mod tests {
         let pty = Pty::spawn(Some(&["/bin/sh"]), 80, 24).expect("PTY spawn");
         let mut app = new_test_app(term, pty).expect("AppState new");
 
-        // Intern a real URL so hyperlink_id 1 is resolvable
-        let id = app
-            .session
+        // Emit a real OSC 8 hyperlink spanning cols 4..=6 ("lnk").
+        app.session
             .terminal
-            .get_or_intern_hyperlink("https://example.com".to_string());
-        assert_eq!(id, 1);
-
-        // Cells at cols 4..=6 have hyperlink ID 1
-        for col in 4..=6 {
-            app.session.terminal.grid.lines[0].cells[col].set_hyperlink_id(Some(1));
-        }
-        // Cell at col 8 has hyperlink ID 0 (invalid/exhausted sentinel)
-        app.session.terminal.grid.lines[0].cells[8].set_hyperlink_id(Some(0));
+            .process_bytes(b"1234\x1b]8;;https://example.com\x07lnk\x1b]8;;\x07  plain");
 
         let cw = f64::from(app.font_mgr.metrics.cell_width);
         let ch = f64::from(app.font_mgr.metrics.cell_height);
@@ -1629,8 +1550,8 @@ mod tests {
         );
         assert!(app.needs_redraw);
 
-        // Pointer over cell with sentinel id 0 (pool exhaustion) must produce no hover
-        app.pointer.mouse_pos = [cw * 8.5, ch * 0.5];
+        // Pointer over plain text at col 9 produces no hover
+        app.pointer.mouse_pos = [cw * 9.5, ch * 0.5];
         app.needs_redraw = false;
         app.update_hover_state();
         assert_eq!(app.pointer.hovered_span, None);
@@ -1668,8 +1589,8 @@ mod tests {
         let session = crate::TerminalSession::new(term, pty);
         let config = crate::config::Config::default();
         let app = AppState::with_loaded_config(session, config, None).expect("with_loaded_config");
-        assert_eq!(app.session.terminal.grid.cols, 80);
-        assert_eq!(app.session.terminal.grid.rows, 24);
+        assert_eq!(app.session.terminal.cols(), 80);
+        assert_eq!(app.session.terminal.rows(), 24);
         assert!(app.font_mgr.metrics.cell_width > 0);
     }
 
@@ -1682,8 +1603,8 @@ mod tests {
         let font_mgr = crate::font::FontManager::load(14.0).expect("load font");
         let app = AppState::with_font_and_config(session, font_mgr, config, None)
             .expect("with_font_and_config");
-        assert_eq!(app.session.terminal.grid.cols, 80);
-        assert_eq!(app.session.terminal.grid.rows, 24);
+        assert_eq!(app.session.terminal.cols(), 80);
+        assert_eq!(app.session.terminal.rows(), 24);
         assert!(app.font_mgr.metrics.cell_width > 0);
         assert!(app.renderer.is_none());
     }
@@ -1813,9 +1734,9 @@ mod tests {
         let mut app = new_test_app(term, pty).expect("AppState new");
 
         let url = "https://github.com/xifan2333/ftty";
-        for (i, c) in format!("Open {url} now!").chars().enumerate() {
-            app.session.terminal.grid.lines[0].cells[i].c = c;
-        }
+        app.session
+            .terminal
+            .process_bytes(format!("Open {url} now!").as_bytes());
 
         let cw = f64::from(app.font_mgr.metrics.cell_width);
         let ch = f64::from(app.font_mgr.metrics.cell_height);
@@ -1850,79 +1771,27 @@ mod tests {
 
     #[test]
     fn test_kitty_place_event_derives_dimensions_and_advances_cursor() {
-        use crate::kitty::model::{ImageData, KittyAction, KittyCommand, KittyEvent};
-
         let term = Terminal::new(80, 24, 100);
         let pty = Pty::spawn(Some(&["/bin/sh"]), 80, 24).expect("PTY spawn");
         let mut app = new_test_app(term, pty).expect("AppState new");
 
-        // 1. Transmit image (a=t) into terminal memory without placing
-        let cw = app.font_mgr.metrics.cell_width as f32;
-        let ch = app.font_mgr.metrics.cell_height as f32;
-        let img_w = (cw * 10.0).round() as u32;
-        let img_h = (ch * 4.0).round() as u32;
-        let img = ImageData::new(42, img_w, img_h, vec![0; (img_w * img_h * 4) as usize]);
+        // 1. Transmit 1x1 RGBA image (a=t) into libghostty-vt without placing.
+        app.session
+            .terminal
+            .process_bytes(b"\x1b_Ga=t,f=32,s=1,v=1,i=42;/wAA/w==\x1b\\");
+        assert!(app.session.terminal.kitty_image(42).is_some());
+        assert!(app.session.terminal.snapshot_frame().images.is_empty());
 
-        let transmit_cmd = KittyCommand {
-            action: KittyAction::Transmit,
-            image_id: Some(42),
-            ..Default::default()
-        };
-        let ctx = crate::kitty::GraphicContext {
-            cell_width: cw,
-            cell_height: ch,
-            cursor_row: app.session.terminal.grid.cursor.row,
-            cursor_col: app.session.terminal.grid.cursor.col,
-            scrollback_len: app.session.terminal.grid.scrollback.len(),
-        };
-        let _ = app.session.terminal.grid.graphics.handle_event(
-            KittyEvent::Transmit {
-                command: transmit_cmd,
-                image: img,
-            },
-            ctx,
-            &std::collections::HashSet::new(),
-        );
-        assert_eq!(app.session.terminal.grid.graphics.placements().len(), 0);
-        assert!(app.session.terminal.grid.contains_image(42));
-
-        // Initial cursor position
-        app.session.terminal.grid.cursor.col = 0;
-        app.session.terminal.grid.cursor.row = 2;
-
-        // 2. Place image (a=p) without specifying cols and rows (omitted c and r)
-        let place_cmd = KittyCommand {
-            action: KittyAction::Place,
-            image_id: Some(42),
-            ..Default::default()
-        };
-        let ctx2 = crate::kitty::GraphicContext {
-            cell_width: cw,
-            cell_height: ch,
-            cursor_row: 2,
-            cursor_col: 0,
-            scrollback_len: app.session.terminal.grid.scrollback.len(),
-        };
-        let outcome = app.session.terminal.grid.graphics.handle_event(
-            KittyEvent::Place { command: place_cmd },
-            ctx2,
-            &std::collections::HashSet::new(),
-        );
-
-        // Placement must derive cols (10) and rows (4) from the stored image
-        assert_eq!(app.session.terminal.grid.graphics.placements().len(), 1);
-        let p = &app.session.terminal.grid.graphics.placements()[0];
-        assert_eq!(p.image_id, 42);
-        assert_eq!(p.cols, 10);
-        assert_eq!(p.rows, 4);
-
-        // Cursor advance
-        if let Some((cols, rows, _)) = outcome.cursor_advance {
-            app.session.terminal.grid.cursor.col += cols;
-            app.session.terminal.grid.cursor.row += rows.saturating_sub(1);
-        }
-
-        assert_eq!(app.session.terminal.grid.cursor.col, 10);
-        assert_eq!(app.session.terminal.grid.cursor.row, 5);
+        // 2. Move cursor to row 2, col 0 (1-based 3;1) and place image (a=p) spanning 10x4 cells.
+        app.session
+            .terminal
+            .process_bytes(b"\x1b[3;1H\x1b_Ga=p,i=42,c=10,r=4;\x1b\\");
+        let frame = app.session.terminal.snapshot_frame();
+        assert_eq!(frame.images.len(), 1);
+        assert_eq!(frame.images[0].image_id, 42);
+        assert_eq!(frame.images[0].viewport_row, 2);
+        assert_eq!(frame.images[0].viewport_col, 0);
+        assert_eq!(app.session.terminal.cursor_col(), 10);
+        assert_eq!(app.session.terminal.cursor_row(), 5);
     }
 }

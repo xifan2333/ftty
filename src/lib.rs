@@ -14,19 +14,19 @@ mod event_loop;
 mod font;
 mod grid;
 mod input;
-mod kitty;
 mod parser;
 mod session;
 mod theme;
-// Audited FFI boundaries: fcft/pixman/SHM, POSIX PTY, and GNU allocator tuning.
+// Audited FFI boundaries: fcft/pixman/SHM, libghostty-vt, POSIX PTY, and GNU allocator tuning.
 #[allow(unsafe_code)]
 mod alloc;
 #[allow(unsafe_code)]
 mod pty;
 #[allow(unsafe_code)]
 mod render;
+#[allow(unsafe_code)]
+mod vt;
 mod wayland;
-mod width;
 
 // Crate prelude: only names the binary or the test suite reaches for at the root.
 // Everything else is addressed through its module (`grid::Grid`, `error::FttyError`), so
