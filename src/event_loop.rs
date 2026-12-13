@@ -12,7 +12,7 @@ use wayland_client::{Connection, QueueHandle};
 
 use crate::config::Config;
 use crate::error::{FttyError, WaylandError};
-use crate::font::{CellMetrics, FontManager, GlyphAtlas};
+use crate::font::{CellMetrics, FontManager};
 use crate::input::ime::ImeState;
 use crate::input::{KeyAction, KeyboardHandler};
 use crate::render::{ColorScheme, RenderOptions, Renderer};
@@ -22,13 +22,12 @@ use crate::wayland::WaylandState;
 /// Shared application state passed to all calloop sources and Wayland event dispatches.
 pub struct AppState {
     pub session: TerminalSession,
-    // Destroy the native EGL window before the Wayland surface handles.
+    // Destroy SHM buffers before the Wayland connection handles.
     pub renderer: Option<Renderer>,
     pub pointer: crate::input::PointerController,
     pub keyboard: KeyboardHandler,
     pub wayland: WaylandState,
     pub font_mgr: FontManager,
-    pub atlas: GlyphAtlas,
     pub ime: ImeState,
     pub config: Config,
     pub config_path: Option<PathBuf>,
@@ -90,11 +89,11 @@ impl AppState {
         )
     }
 
-    /// Returns `true` if horizontal LCD subpixel rendering is supported by GPU and preferred by output.
+    /// Returns `true` if horizontal LCD subpixel rendering is preferred by the Wayland output.
+    /// Pixman natively supports component-alpha LCD subpixel blending without GPU extensions.
     #[must_use]
     pub fn is_subpixel_enabled(&self) -> bool {
-        let has_dual_source = self.renderer.as_ref().is_some_and(|r| r.has_dual_source);
-        has_dual_source && self.is_subpixel_preferred()
+        self.is_subpixel_preferred()
     }
 
     /// Returns `true` if the reported Wayland output geometry has a BGR horizontal subpixel layout.
@@ -129,7 +128,6 @@ impl AppState {
         config: Config,
         config_path: Option<PathBuf>,
     ) -> Result<Self, FttyError> {
-        let atlas = GlyphAtlas::default();
         let initial_font_size = config.font_size();
         session
             .terminal
@@ -182,7 +180,6 @@ impl AppState {
             keyboard,
             wayland,
             font_mgr,
-            atlas,
             ime: ImeState::new(),
             config,
             config_path,
@@ -328,7 +325,7 @@ impl AppState {
         calloop::PostAction::Continue
     }
 
-    /// Invalidates all render caches, forces atlas re-upload, clears in-flight frame callbacks,
+    /// Invalidates all render caches, clears in-flight frame callbacks,
     /// and schedules an immediate repaint. Used when re-entering focus or visible outputs
     /// (e.g. after screen lock or monitor sleep).
     pub fn force_full_redraw(&mut self) {
@@ -338,8 +335,6 @@ impl AppState {
         if let Some(renderer) = &mut self.renderer {
             renderer.clear_cache();
         }
-        self.atlas.full_upload = true;
-        self.atlas.dirty = true;
         self.needs_redraw = true;
     }
 
@@ -503,7 +498,6 @@ pub fn terminal_size(
 impl AppState {
     pub(crate) fn update_font_size(&mut self, new_size: f32) {
         if self.font_mgr.set_font_size(new_size) {
-            self.atlas.clear();
             self.session.terminal.grid.mark_all_dirty();
             if let Some(renderer) = &mut self.renderer {
                 renderer.clear_cache();
@@ -551,7 +545,7 @@ impl AppState {
         Ok(())
     }
 
-    pub fn configure_renderer(&mut self, connection: &Connection) -> Result<(), FttyError> {
+    pub fn configure_renderer(&mut self, _connection: &Connection) -> Result<(), FttyError> {
         let logical_size = self
             .pending_size
             .take()
@@ -568,20 +562,16 @@ impl AppState {
         if let Some(renderer) = &mut self.renderer {
             renderer.resize(physical_size)?;
         } else {
-            let surface = self
+            let _surface = self
                 .wayland
                 .surface
                 .as_ref()
                 .ok_or(WaylandError::WindowNotCreated)?;
-            let renderer = Renderer::new(surface, connection, physical_size)?;
-            // Automatically align font rasterization mode with GPU dual-source blending and output subpixel layout
+            let renderer = Renderer::new(physical_size)?;
             let enable_subpixel = self.is_subpixel_enabled();
             let bgr = self.is_bgr_subpixel();
-            if self.font_mgr.subpixel != enable_subpixel || self.font_mgr.bgr != bgr {
-                self.font_mgr.subpixel = enable_subpixel;
-                self.font_mgr.bgr = bgr;
-                self.atlas.clear();
-            }
+            self.font_mgr.subpixel = enable_subpixel;
+            self.font_mgr.bgr = bgr;
             self.renderer = Some(renderer);
         }
         [self.wayland.width, self.wayland.height] = logical_size;
@@ -708,30 +698,35 @@ impl AppState {
             (self.wayland.width as f64 * factor).round().max(1.0) as u32,
             (self.wayland.height as f64 * factor).round().max(1.0) as u32,
         ];
+        let Some(shm) = &self.wayland.shm else {
+            return Err(WaylandError::MissingGlobal("wl_shm").into());
+        };
+        let Some(surface) = &self.wayland.surface else {
+            return Err(WaylandError::WindowNotCreated.into());
+        };
         renderer.render_grid(
+            shm,
+            qh,
             &mut self.session.terminal.grid,
             colors,
             &self.font_mgr,
-            &mut self.atlas,
             physical_size,
             options,
         )?;
-        if let Some(surface) = &self.wayland.surface {
-            if let Some(xdg_surface) = &self.wayland.xdg_surface {
-                xdg_surface.set_window_geometry(
-                    0,
-                    0,
-                    self.wayland.width as i32,
-                    self.wayland.height as i32,
-                );
-            }
-            if let Some(viewport) = &self.wayland.viewport {
-                viewport.set_destination(self.wayland.width as i32, self.wayland.height as i32);
-            }
-            self.frame_callback = Some(surface.frame(qh, ()));
-            self.frame_callback_scheduled_at = Some(std::time::Instant::now());
+        if let Some(xdg_surface) = &self.wayland.xdg_surface {
+            xdg_surface.set_window_geometry(
+                0,
+                0,
+                self.wayland.width as i32,
+                self.wayland.height as i32,
+            );
         }
-        renderer.present()?;
+        if let Some(viewport) = &self.wayland.viewport {
+            viewport.set_destination(self.wayland.width as i32, self.wayland.height as i32);
+        }
+        self.frame_callback = Some(surface.frame(qh, ()));
+        self.frame_callback_scheduled_at = Some(std::time::Instant::now());
+        renderer.present(surface)?;
         let _ = self
             .wayland
             .transition_window_to(crate::wayland::WindowState::Active);
@@ -843,7 +838,6 @@ impl AppState {
     ) {
         if let Some(new_font_mgr) = maybe_new_font {
             self.font_mgr = new_font_mgr;
-            self.atlas.clear();
             self.update_font_size(scaled_font_size);
             let _ = self.resize_terminal();
             return;

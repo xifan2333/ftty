@@ -635,13 +635,10 @@ mod tests {
         );
 
         // A full repaint must be scheduled immediately: the stale frame callback is cleared
-        // (so the frame loop is unblocked), caches invalidated, atlas marked for full upload,
-        // and a redraw flag is set, without waiting for input.
+        // (so the frame loop is unblocked) and a redraw flag is set, without waiting for input.
         assert!(app.frame_callback.is_none());
         assert!(app.frame_callback_scheduled_at.is_none());
         assert!(app.needs_redraw);
-        assert!(app.atlas.full_upload);
-        assert!(app.atlas.dirty);
     }
 
     #[test]
@@ -657,8 +654,6 @@ mod tests {
         // Simulate post-lock state: surface remained on output (no wl_surface.enter emitted),
         // but frame callback is in-flight and needs_redraw is false.
         app.needs_redraw = false;
-        app.atlas.full_upload = false;
-        app.atlas.dirty = false;
         let pending_cb = surface.frame(&qh, ());
         app.frame_callback = Some(pending_cb);
         app.frame_callback_scheduled_at = Some(std::time::Instant::now());
@@ -681,13 +676,10 @@ mod tests {
             &qh,
         );
 
-        // A full repaint must be scheduled: frame callback unblocked, caches invalidated,
-        // and atlas flagged for full re-upload so no text disappears.
+        // A full repaint must be scheduled: frame callback unblocked and caches invalidated.
         assert!(app.frame_callback.is_none());
         assert!(app.frame_callback_scheduled_at.is_none());
         assert!(app.needs_redraw);
-        assert!(app.atlas.full_upload);
-        assert!(app.atlas.dirty);
     }
 
     #[test]

@@ -5,8 +5,6 @@
 //! and internal glyph caching.
 
 #![allow(unsafe_code)]
-// Removed when `FontManager` switches over to `fcft_ffi` in the cutover commit.
-#![allow(dead_code)]
 
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::io;

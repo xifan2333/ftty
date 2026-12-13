@@ -162,13 +162,11 @@ impl Dispatch<WlOutput, ()> for AppState {
             && let WEnum::Value(sub) = subpixel
         {
             state.wayland.output_subpixel = Some(sub);
-            let enable_subpixel = state.is_subpixel_preferred()
-                && state.renderer.as_ref().is_some_and(|r| r.has_dual_source);
+            let enable_subpixel = state.is_subpixel_enabled();
             let bgr = state.is_bgr_subpixel();
             if state.font_mgr.subpixel != enable_subpixel || state.font_mgr.bgr != bgr {
                 state.font_mgr.subpixel = enable_subpixel;
                 state.font_mgr.bgr = bgr;
-                state.atlas.clear();
                 state.needs_redraw = true;
             }
         }

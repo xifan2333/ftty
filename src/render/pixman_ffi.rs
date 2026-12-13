@@ -5,8 +5,6 @@
 //! and bilinear-scaled `ARGB8888` image compositing for Kitty Graphics placements.
 
 #![allow(unsafe_code)]
-// Removed when `Renderer` switches over to `pixman_ffi` in the cutover commit.
-#![allow(dead_code)]
 
 use std::ffi::{c_int, c_void};
 use std::marker::PhantomData;
@@ -161,8 +159,6 @@ unsafe extern "C" {
 /// Owned `pixman_image_t*` borrowing its underlying pixel slice for lifetime `'a`.
 pub struct PixmanImage<'a> {
     raw: *mut c_void,
-    width: i32,
-    height: i32,
     _pixels: PhantomData<&'a mut [u32]>,
 }
 
@@ -192,8 +188,6 @@ impl<'a> PixmanImage<'a> {
         }
         Some(Self {
             raw,
-            width: w,
-            height: h,
             _pixels: PhantomData,
         })
     }
@@ -218,8 +212,6 @@ impl<'a> PixmanImage<'a> {
         }
         Some(Self {
             raw,
-            width: w,
-            height: h,
             _pixels: PhantomData,
         })
     }
@@ -234,20 +226,8 @@ impl<'a> PixmanImage<'a> {
         }
         Some(PixmanImage {
             raw,
-            width: 1,
-            height: 1,
             _pixels: PhantomData,
         })
-    }
-
-    #[must_use]
-    pub const fn width(&self) -> i32 {
-        self.width
-    }
-
-    #[must_use]
-    pub const fn height(&self) -> i32 {
-        self.height
     }
 
     /// Sets a source projective transform and filter for scaled image blits.

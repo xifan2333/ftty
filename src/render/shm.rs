@@ -6,8 +6,6 @@
 //! wipe cached glyph textures.
 
 #![allow(unsafe_code)]
-// Removed when `Renderer` switches over to `ShmBufferPool` in the cutover commit.
-#![allow(dead_code)]
 
 use std::num::NonZeroUsize;
 use std::os::fd::{AsFd, OwnedFd};
@@ -50,12 +48,12 @@ impl ShmMapping {
             NonZeroUsize::new(byte_len).ok_or(RenderError::InvalidDimensions(width, height))?;
 
         let fd = memfd_create(c"ftty-shm", MFdFlags::MFD_CLOEXEC)
-            .map_err(|e| RenderError::Gl(format!("memfd_create failed: {e}")))?;
+            .map_err(|e| RenderError::Shm(format!("memfd_create failed: {e}")))?;
 
         let file_len =
             i64::try_from(byte_len).map_err(|_| RenderError::InvalidDimensions(width, height))?;
         ftruncate(&fd, file_len)
-            .map_err(|e| RenderError::Gl(format!("ftruncate({byte_len}) failed: {e}")))?;
+            .map_err(|e| RenderError::Shm(format!("ftruncate({byte_len}) failed: {e}")))?;
 
         // SAFETY: `fd` is a freshly sized anonymous memfd owned by this struct; requesting a
         // shared RW mapping of `non_zero_len` bytes returns page-aligned memory suitable for `u32`.
@@ -69,7 +67,7 @@ impl ShmMapping {
                 0,
             )
         }
-        .map_err(|e| RenderError::Gl(format!("mmap({byte_len}) failed: {e}")))?;
+        .map_err(|e| RenderError::Shm(format!("mmap({byte_len}) failed: {e}")))?;
 
         Ok(Self {
             fd,
@@ -109,6 +107,7 @@ impl ShmMapping {
     }
 
     /// Returns an immutable slice over the mapped pixels.
+    #[cfg(test)]
     #[must_use]
     pub fn pixels(&self) -> &[u32] {
         let len = (self.width as usize) * (self.height as usize);
@@ -201,11 +200,6 @@ impl ShmSlot {
     #[must_use]
     pub const fn height(&self) -> u32 {
         self.mapping.height()
-    }
-
-    #[must_use]
-    pub const fn stride_bytes(&self) -> i32 {
-        self.mapping.stride_bytes()
     }
 
     pub fn pixels_mut(&mut self) -> &mut [u32] {

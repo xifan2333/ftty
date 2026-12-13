@@ -227,83 +227,23 @@ impl From<WaylandError> for io::Error {
     }
 }
 
-/// Errors originating from EGL, OpenGL, or procedural rendering pipelines.
+/// Errors originating from Wayland SHM buffer allocation or pixman rendering.
 #[derive(Debug)]
 pub enum RenderError {
-    /// `wl_egl_window` creation failed.
-    EglSurface(String),
-    /// EGL display retrieval failed.
-    EglDisplay(String),
-    /// EGL initialization failed.
-    EglInit(String),
-    /// No matching EGL configuration supports required attributes.
-    NoSupportedConfig,
-    /// EGL context creation failed.
-    ContextCreation(String),
-    /// EGL window surface creation failed.
-    SurfaceCreation(String),
-    /// `eglMakeCurrent` failed.
-    MakeCurrent(String),
-    /// Vertex buffer object creation failed.
-    BufferCreation(String),
-    /// Texture object creation failed.
-    TextureCreation(String),
-    /// Shader object creation failed.
-    ShaderCreation(String),
-    /// Shader compilation failed.
-    ShaderCompile { kind: &'static str, log: String },
-    /// Program creation failed.
-    ProgramCreation(String),
-    /// Shader program linking failed.
-    ProgramLink { log: String },
     /// Invalid window dimensions (e.g. non-positive or exceeding maximum integer range).
     InvalidDimensions(u32, u32),
-    /// EGL window surface is not initialized.
+    /// Window surface or staged SHM frame is not initialized.
     SurfaceNotInitialized,
-    /// General OpenGL driver error.
-    Gl(String),
-}
-
-fn fmt_egl_error(err: &RenderError, f: &mut fmt::Formatter<'_>) -> Option<fmt::Result> {
-    match err {
-        RenderError::EglSurface(msg) => Some(write!(f, "failed to create wl_egl_window: {msg}")),
-        RenderError::EglDisplay(msg) => Some(write!(f, "eglGetDisplay failed: {msg}")),
-        RenderError::EglInit(msg) => Some(write!(f, "eglInitialize failed: {msg}")),
-        RenderError::NoSupportedConfig => {
-            Some(write!(f, "no EGL configuration supports OpenGL ES 3"))
-        }
-        RenderError::ContextCreation(msg) => Some(write!(f, "failed to create EGL context: {msg}")),
-        RenderError::SurfaceCreation(msg) => Some(write!(f, "failed to create EGL surface: {msg}")),
-        RenderError::MakeCurrent(msg) => Some(write!(f, "eglMakeCurrent failed: {msg}")),
-        RenderError::SurfaceNotInitialized => {
-            Some(write!(f, "EGL window surface is not initialized"))
-        }
-        _ => None,
-    }
-}
-
-fn fmt_gl_error(err: &RenderError, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match err {
-        RenderError::BufferCreation(msg) => write!(f, "failed to create GL buffer: {msg}"),
-        RenderError::TextureCreation(msg) => write!(f, "failed to create GL texture: {msg}"),
-        RenderError::ShaderCreation(msg) => write!(f, "failed to create GL shader: {msg}"),
-        RenderError::ShaderCompile { kind, log } => {
-            write!(f, "{kind} shader compilation failed:\n{log}")
-        }
-        RenderError::ProgramCreation(msg) => write!(f, "failed to create GL program: {msg}"),
-        RenderError::ProgramLink { log } => write!(f, "shader program link failed:\n{log}"),
-        RenderError::InvalidDimensions(w, h) => write!(f, "invalid render dimensions: {w}x{h}"),
-        RenderError::Gl(msg) => write!(f, "OpenGL error: {msg}"),
-        _ => Ok(()),
-    }
+    /// Shared memory (`memfd_create`, `ftruncate`, `mmap`) or pixman failure.
+    Shm(String),
 }
 
 impl fmt::Display for RenderError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if let Some(res) = fmt_egl_error(self, f) {
-            res
-        } else {
-            fmt_gl_error(self, f)
+        match self {
+            Self::InvalidDimensions(w, h) => write!(f, "invalid render dimensions: {w}x{h}"),
+            Self::SurfaceNotInitialized => write!(f, "render surface is not initialized"),
+            Self::Shm(msg) => write!(f, "SHM/pixman render error: {msg}"),
         }
     }
 }
@@ -501,11 +441,11 @@ mod tests {
             "Wayland error: required Wayland global missing: wl_compositor"
         );
 
-        let render_err = RenderError::NoSupportedConfig;
+        let render_err = RenderError::SurfaceNotInitialized;
         let ftty_render: FttyError = render_err.into();
         assert_eq!(
             ftty_render.to_string(),
-            "Render error: no EGL configuration supports OpenGL ES 3"
+            "Render error: render surface is not initialized"
         );
 
         let font_err = FontError::InvalidSize(-5.0);
@@ -584,67 +524,16 @@ mod tests {
     #[test]
     fn test_render_error_variants() {
         assert_eq!(
-            RenderError::EglSurface("bad window".into()).to_string(),
-            "failed to create wl_egl_window: bad window"
-        );
-        assert_eq!(
-            RenderError::EglDisplay("bad display".into()).to_string(),
-            "eglGetDisplay failed: bad display"
-        );
-        assert_eq!(
-            RenderError::EglInit("init fail".into()).to_string(),
-            "eglInitialize failed: init fail"
-        );
-        assert_eq!(
-            RenderError::ContextCreation("ctx fail".into()).to_string(),
-            "failed to create EGL context: ctx fail"
-        );
-        assert_eq!(
-            RenderError::SurfaceCreation("surf fail".into()).to_string(),
-            "failed to create EGL surface: surf fail"
-        );
-        assert_eq!(
-            RenderError::MakeCurrent("make curr fail".into()).to_string(),
-            "eglMakeCurrent failed: make curr fail"
-        );
-        assert_eq!(
-            RenderError::BufferCreation("vbo fail".into()).to_string(),
-            "failed to create GL buffer: vbo fail"
-        );
-        assert_eq!(
-            RenderError::TextureCreation("tex fail".into()).to_string(),
-            "failed to create GL texture: tex fail"
-        );
-        assert_eq!(
-            RenderError::ShaderCreation("shader fail".into()).to_string(),
-            "failed to create GL shader: shader fail"
-        );
-        assert_eq!(
-            RenderError::ShaderCompile {
-                kind: "vertex",
-                log: "syntax error".into()
-            }
-            .to_string(),
-            "vertex shader compilation failed:\nsyntax error"
-        );
-        assert_eq!(
-            RenderError::ProgramCreation("prog fail".into()).to_string(),
-            "failed to create GL program: prog fail"
-        );
-        assert_eq!(
-            RenderError::ProgramLink {
-                log: "link error".into()
-            }
-            .to_string(),
-            "shader program link failed:\nlink error"
+            RenderError::InvalidDimensions(0, 600).to_string(),
+            "invalid render dimensions: 0x600"
         );
         assert_eq!(
             RenderError::SurfaceNotInitialized.to_string(),
-            "EGL window surface is not initialized"
+            "render surface is not initialized"
         );
         assert_eq!(
-            RenderError::Gl("driver reset".into()).to_string(),
-            "OpenGL error: driver reset"
+            RenderError::Shm("mmap failed".into()).to_string(),
+            "SHM/pixman render error: mmap failed"
         );
     }
 
