@@ -1,0 +1,91 @@
+name: vendor-libghostty-vt
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Official libghostty-vt release version"
+        required: true
+        default: "1.1.0"
+      zig_version:
+        description: "Exact Zig version required by libghostty-vt build.zig.zon"
+        required: true
+        default: "0.17.1"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: vendor-libghostty-vt-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  build-static:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Zig for one-time libghostty-vt static build
+        uses: jdx/mise-action@v5
+        with:
+          install_args: "zig@${{ inputs.zig_version }}"
+
+      - name: Download and verify official libghostty-vt release tarballs
+        env:
+          VT_VERSION: ${{ inputs.version }}
+        run: |
+          mkdir -p /tmp/vt-build
+          cd /tmp/vt-build
+          base="https://release.files.ghostty.org/libghostty-vt/${VT_VERSION}"
+          curl -fsSLO "${base}/SHA256SUMS"
+          curl -fsSLO "${base}/libghostty-vt-${VT_VERSION}.tar.gz"
+          curl -fsSLO "${base}/libghostty-vt-${VT_VERSION}-deps.tar.gz"
+          sha256sum --ignore-missing -c SHA256SUMS
+          tar -xzf "libghostty-vt-${VT_VERSION}.tar.gz"
+          tar -xzf "libghostty-vt-${VT_VERSION}-deps.tar.gz"
+
+      - name: Build self-contained static libghostty-vt.a (bundled SIMD, no libstdc++)
+        env:
+          VT_VERSION: ${{ inputs.version }}
+        run: |
+          cd "/tmp/vt-build/libghostty-vt-${VT_VERSION}"
+          ZIG_GLOBAL_CACHE_DIR=/tmp/vt-zig-cache \
+          zig build \
+            --prefix /tmp/vt-stage \
+            --system "../libghostty-vt-${VT_VERSION}-deps" \
+            -Doptimize=ReleaseSmall \
+            -Dcpu=baseline
+          ls -lh /tmp/vt-stage/lib/
+
+      - name: Package prebuilt archive and checksums
+        env:
+          VT_VERSION: ${{ inputs.version }}
+        run: |
+          mkdir -p dist/pkg/lib dist/pkg/include
+          cp /tmp/vt-stage/lib/libghostty-vt.a dist/pkg/lib/
+          cp -r /tmp/vt-stage/include/ghostty dist/pkg/include/
+          if [ -f "/tmp/vt-build/libghostty-vt-${VT_VERSION}/LICENSE" ]; then
+            cp "/tmp/vt-build/libghostty-vt-${VT_VERSION}/LICENSE" dist/pkg/LICENSE
+          fi
+          archive="libghostty-vt-${VT_VERSION}-linux-x86_64.tar.gz"
+          tar -czf "dist/${archive}" -C dist/pkg .
+          cd dist
+          sha256sum "${archive}" > SHA256SUMS
+          cat SHA256SUMS
+          ls -lh "${archive}"
+
+      - name: Publish prebuilt static library release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: vendor-libghostty-vt-${{ inputs.version }}
+          name: "Prebuilt libghostty-vt ${{ inputs.version }} (linux-x86_64 static)"
+          prerelease: true
+          make_latest: "false"
+          body: |
+            Self-contained static build of official `libghostty-vt` `${{ inputs.version }}` for `x86_64-unknown-linux-gnu` (`ReleaseSmall`, `baseline` CPU, bundled `simdutf`/`highway` with `NO_LIBCXX`).
+            Consumed by `ftty` CI and local builds without requiring Zig at build time.
+          files: |
+            dist/libghostty-vt-${{ inputs.version }}-linux-x86_64.tar.gz
+            dist/SHA256SUMS
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
