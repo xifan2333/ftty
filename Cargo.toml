@@ -16,10 +16,6 @@ bitflags = "2.8"
 calloop = { version = "0.14", features = ["signals"] }
 calloop-wayland-source = "0.4"
 flate2 = { version = "1.1.10", default-features = false, features = ["rust_backend"] }
-fontconfig = "0.11.0"
-freetype-rs = "0.38"
-glow = "0.18"
-khronos-egl = { version = "6.0", features = ["1_5", "dynamic"] }
 libc = "0.2"
 memchr = "2.7"
 nix = { version = "0.31", default-features = false, features = [
@@ -33,14 +29,12 @@ nix = { version = "0.31", default-features = false, features = [
 ] }
 png = "0.18.1"
 regex = { version = "1.11", default-features = false, features = ["std", "perf", "unicode-perl"] }
-rustybuzz = "0.20.1"
 serde = { version = "1.0.229", features = ["derive"] }
 toml = "1.1.6"
 unicode-segmentation = "1.12"
 unicode-width = "0.2"
 vte = "0.15"
 wayland-client = "0.31"
-wayland-egl = "0.32"
 wayland-protocols = { version = "0.32", features = [
   "client",
   "wayland-client",
@@ -48,6 +42,9 @@ wayland-protocols = { version = "0.32", features = [
   "unstable",
 ] }
 xkbcommon = { version = "0.9", features = ["wayland"] }
+
+[build-dependencies]
+pkg-config = "0.3"
 
 [lints.rust]
 # `unsafe` is confined to the audited FFI modules (`render`, `pty`), which opt back in

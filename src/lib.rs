@@ -18,7 +18,7 @@ mod kitty;
 mod parser;
 mod session;
 mod theme;
-// Audited FFI boundaries: EGL/OpenGL, POSIX PTY, and GNU allocator tuning.
+// Audited FFI boundaries: fcft/pixman/SHM, POSIX PTY, and GNU allocator tuning.
 #[allow(unsafe_code)]
 mod alloc;
 #[allow(unsafe_code)]

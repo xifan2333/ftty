@@ -10,6 +10,7 @@ use wayland_client::protocol::{
     wl_output::{Subpixel, WlOutput},
     wl_pointer::WlPointer,
     wl_seat::WlSeat,
+    wl_shm::WlShm,
     wl_surface::WlSurface,
 };
 use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::WpCursorShapeDeviceV1;
@@ -111,6 +112,7 @@ pub struct OfferData {
 #[derive(Debug, Default)]
 pub struct WaylandState {
     pub compositor: Option<WlCompositor>,
+    pub shm: Option<WlShm>,
     pub xdg_wm_base: Option<XdgWmBase>,
     pub seat: Option<WlSeat>,
     pub keyboard: Option<WlKeyboard>,
@@ -476,8 +478,6 @@ mod tests {
 
         app.session.terminal.mouse.tracking = MouseTracking::Drag;
         app.session.terminal.mouse.encoding = MouseEncoding::Sgr;
-        conn.prepare_read().unwrap().read().unwrap();
-        queue.dispatch_pending(&mut app).unwrap();
 
         let pointer = app.wayland.pointer.clone().expect("wl_pointer bound");
         let pointer_id = pointer.id().protocol_id();
@@ -633,13 +633,10 @@ mod tests {
         );
 
         // A full repaint must be scheduled immediately: the stale frame callback is cleared
-        // (so the frame loop is unblocked), caches invalidated, atlas marked for full upload,
-        // and a redraw flag is set, without waiting for input.
+        // (so the frame loop is unblocked) and a redraw flag is set, without waiting for input.
         assert!(app.frame_callback.is_none());
         assert!(app.frame_callback_scheduled_at.is_none());
         assert!(app.needs_redraw);
-        assert!(app.atlas.full_upload);
-        assert!(app.atlas.dirty);
     }
 
     #[test]
@@ -655,8 +652,6 @@ mod tests {
         // Simulate post-lock state: surface remained on output (no wl_surface.enter emitted),
         // but frame callback is in-flight and needs_redraw is false.
         app.needs_redraw = false;
-        app.atlas.full_upload = false;
-        app.atlas.dirty = false;
         let pending_cb = surface.frame(&qh, ());
         app.frame_callback = Some(pending_cb);
         app.frame_callback_scheduled_at = Some(std::time::Instant::now());
@@ -679,13 +674,10 @@ mod tests {
             &qh,
         );
 
-        // A full repaint must be scheduled: frame callback unblocked, caches invalidated,
-        // and atlas flagged for full re-upload so no text disappears.
+        // A full repaint must be scheduled: frame callback unblocked and caches invalidated.
         assert!(app.frame_callback.is_none());
         assert!(app.frame_callback_scheduled_at.is_none());
         assert!(app.needs_redraw);
-        assert!(app.atlas.full_upload);
-        assert!(app.atlas.dirty);
     }
 
     #[test]

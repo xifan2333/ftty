@@ -19,7 +19,7 @@ ftty - Ultra-lightweight minimalist Wayland terminal emulator with native Kitty 
 It adheres strictly to the Unix philosophy:
 
 - **Do One Thing Well**: **ftty** is strictly a PTY terminal surface. It provides no built-in tabs, split panes, or session multiplexing. Window tiling belongs to the window manager (**xrwm(1)**, **river(1)**), and session multiplexing belongs to multiplexers like **herdr(1)** or **tmux(1)**.
-- **Minimalist & Bloat-Free**: Implemented directly as a native Wayland client using EGL and OpenGL ES without heavy GUI toolkits (GTK, Qt, GPUI).
+- **Minimalist & Bloat-Free**: Implemented directly as a native Wayland client using `wl_shm`, `pixman`, and `fcft` without heavy GUI toolkits (GTK, Qt, GPUI) or EGL/OpenGL contexts.
 - **Core Protocol Support**: Built-in native Kitty graphics protocol (APC `\x1b_G`) with zero-copy shared memory transfers for terminal tools such as **yazi(1)** and **image.nvim**, first-class **fcitx5(1)** IME integration via Wayland `text-input-v3`, and signal-driven zero-flicker dynamic palette switching.
 
 When executed without arguments, **ftty** starts the user's default shell determined by the `$SHELL` environment variable (or `/bin/sh` if unset).
