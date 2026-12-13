@@ -101,7 +101,7 @@ impl AppState {
             return;
         };
         let (x, y, w, h) = crate::input::ime::calculate_cursor_rect(
-            &self.session.terminal.grid,
+            &self.session.terminal,
             self.font_mgr.metrics,
             [self.config.padding_x(), self.config.padding_y()],
         );

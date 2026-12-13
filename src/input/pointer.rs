@@ -3,10 +3,10 @@
 use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::Shape;
 
 use crate::font::CellMetrics;
-use crate::grid::Grid;
 use crate::input::Modifiers;
 use crate::input::mouse::{MouseModifiers, MouseState, encode_mouse_event};
 use crate::input::selection::{Selection, SelectionPoint, SelectionType, find_word_boundaries};
+use crate::parser::Terminal;
 use crate::render::HoveredHyperlinkSpan;
 
 /// Translates a Linux evdev button code to an X11 button index.
@@ -22,15 +22,14 @@ pub fn x11_button_index(button: u32) -> Option<u8> {
 
 /// Transient layout metrics and terminal configuration required to process pointer events.
 pub struct PointerContext<'a> {
-    pub grid: &'a Grid,
+    pub terminal: &'a Terminal,
     pub metrics: CellMetrics,
     pub scale: f64,
     pub padding: [u16; 2],
     pub modifiers: Modifiers,
-    pub mouse_mode: &'a MouseState,
+    pub mouse_mode: MouseState,
     pub scroll_multiplier: f64,
     pub is_alt_screen: bool,
-    pub hyperlink_resolver: Option<&'a dyn Fn(u32) -> Option<&'a str>>,
 }
 
 impl<'a> PointerContext<'a> {
@@ -38,18 +37,17 @@ impl<'a> PointerContext<'a> {
     #[must_use]
     #[allow(clippy::too_many_arguments)]
     pub fn new(
-        grid: &'a Grid,
+        terminal: &'a Terminal,
         metrics: CellMetrics,
         scale: f64,
         padding: [u16; 2],
         modifiers: Modifiers,
-        mouse_mode: &'a MouseState,
+        mouse_mode: MouseState,
         scroll_multiplier: f64,
         is_alt_screen: bool,
-        hyperlink_resolver: Option<&'a dyn Fn(u32) -> Option<&'a str>>,
     ) -> Self {
         Self {
-            grid,
+            terminal,
             metrics,
             scale,
             padding,
@@ -57,7 +55,6 @@ impl<'a> PointerContext<'a> {
             mouse_mode,
             scroll_multiplier,
             is_alt_screen,
-            hyperlink_resolver,
         }
     }
 }
@@ -189,12 +186,13 @@ impl PointerController {
         let pad_y = f64::from(ctx.padding[1]);
 
         let col = ((surface_x - pad_x) / cw).max(0.0) as usize;
-        let col = col.min(ctx.grid.cols.saturating_sub(1));
+        let col = col.min(ctx.terminal.cols().saturating_sub(1));
 
         let screen_row = ((surface_y - pad_y) / ch).max(0.0) as usize;
-        let screen_row = screen_row.min(ctx.grid.rows.saturating_sub(1));
+        let screen_row = screen_row.min(ctx.terminal.rows().saturating_sub(1));
 
-        let abs_line = ctx.grid.scrollback.len() + screen_row - ctx.grid.viewport_offset;
+        let (_, viewport_top, _) = ctx.terminal.vt.scrollbar();
+        let abs_line = viewport_top + screen_row;
         (abs_line, screen_row, col)
     }
 
@@ -208,16 +206,10 @@ impl PointerController {
     #[must_use]
     pub fn url_at_pointer(&self, ctx: &PointerContext<'_>) -> Option<String> {
         let (line, screen_row, col) = self.cell_at_pointer(ctx);
-        let row = ctx.grid.visible_line(screen_row);
-        let cell = row.cells.get(col);
-        if let Some(cell) = cell
-            && let Some(id) = cell.hyperlink_id
-            && let Some(resolver) = ctx.hyperlink_resolver
-            && let Some(url) = resolver(id.get())
-        {
-            return Some(url.to_string());
+        if let Some((_, _, url)) = ctx.terminal.hyperlink_span_at_viewport(screen_row, col) {
+            return Some(url);
         }
-        find_url_in_grid(ctx.grid, line, screen_row, col).map(|(_, _, url)| url)
+        find_url_in_terminal(ctx.terminal, line, screen_row, col).map(|(_, _, url)| url)
     }
 
     /// Computes the expected cursor shape based on current hover and mouse reporting modes.
@@ -541,12 +533,10 @@ impl PointerController {
     }
 }
 
-#[cfg(test)]
-pub use super::url::find_url_at_col;
-pub use super::url::find_url_in_grid;
+pub use super::url::find_url_in_terminal;
 
 /// Resolves the hovered hyperlink span at a cell: the full run of adjacent
-/// cells sharing the resolved hyperlink id, or for Ctrl+hover the plaintext
+/// cells sharing the resolved OSC 8 hyperlink URI, or for Ctrl+hover the plaintext
 /// URL detected there.
 fn hover_span_at(
     ctx: &PointerContext<'_>,
@@ -554,20 +544,17 @@ fn hover_span_at(
     screen_row: usize,
     col: usize,
 ) -> Option<HoveredHyperlinkSpan> {
-    let row = ctx.grid.visible_line(screen_row);
-    if let Some(cell) = row.cells.get(col)
-        && let Some(id) = cell.hyperlink_id
-        && let Some(resolver) = ctx.hyperlink_resolver
-        && resolver(id.get()).is_some()
+    if let Some((start_col, end_col, _)) = ctx.terminal.hyperlink_span_at_viewport(screen_row, col)
     {
         return Some(HoveredHyperlinkSpan {
             line,
-            start_col: hyperlink_start(row, col, id),
-            end_col: hyperlink_end(row, col, id),
+            start_col,
+            end_col,
         });
     }
     if ctx.modifiers.ctrl
-        && let Some((start_col, end_col, _)) = find_url_in_grid(ctx.grid, line, screen_row, col)
+        && let Some((start_col, end_col, _)) =
+            find_url_in_terminal(ctx.terminal, line, screen_row, col)
     {
         return Some(HoveredHyperlinkSpan {
             line,
@@ -576,26 +563,6 @@ fn hover_span_at(
         });
     }
     None
-}
-
-/// First column of the contiguous hyperlink run ending at `col`.
-fn hyperlink_start(row: &crate::grid::Row, col: usize, id: std::num::NonZeroU32) -> usize {
-    let mut start_col = col;
-    while start_col > 0 && row.cells.get(start_col - 1).and_then(|c| c.hyperlink_id) == Some(id) {
-        start_col -= 1;
-    }
-    start_col
-}
-
-/// Last column of the contiguous hyperlink run starting at `col`.
-fn hyperlink_end(row: &crate::grid::Row, col: usize, id: std::num::NonZeroU32) -> usize {
-    let mut end_col = col;
-    while end_col + 1 < row.cells.len()
-        && row.cells.get(end_col + 1).and_then(|c| c.hyperlink_id) == Some(id)
-    {
-        end_col += 1;
-    }
-    end_col
 }
 
 /// Selection shape for a given click count: 1 = simple cell, 2 = word,
@@ -614,8 +581,8 @@ fn click_selection(
             SelectionType::Simple,
         )),
         2 => {
-            let row = ctx.grid.visible_line(screen_row);
-            let (w_start, w_end) = find_word_boundaries(row, col);
+            let (cells, _) = ctx.terminal.viewport_row_cells(screen_row)?;
+            let (w_start, w_end) = find_word_boundaries(&cells, col);
             Some(Selection::new(
                 SelectionPoint::new(line, w_start),
                 SelectionPoint::new(line, w_end),
@@ -624,7 +591,7 @@ fn click_selection(
         }
         3 => Some(Selection::new(
             SelectionPoint::new(line, 0),
-            SelectionPoint::new(line, ctx.grid.cols.saturating_sub(1)),
+            SelectionPoint::new(line, ctx.terminal.cols().saturating_sub(1)),
             SelectionType::Line,
         )),
         _ => None,

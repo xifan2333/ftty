@@ -10,7 +10,7 @@
    - **Do One Thing Well**: `ftty` is strictly a PTY terminal surface. No built-in tabs, no split panes, no multiplexing. Tiling belongs to the window manager (`xwm` / `xrwm`), session multiplexing belongs to `herdr` or `tmux`.
    - **Text as the Universal Interface**: Configuration is simple declarative TOML with `include` support.
 2. **Minimalist & Bloat-Free**:
-   - **No Heavy GUI Frameworks**: No GPUI, no GTK, no Qt. Direct native Wayland client (`wayland-client` / `wl_shm` + `pixman` + `fcft`).
+   - **No Heavy GUI Frameworks**: No GPUI, no GTK, no Qt. Direct native Wayland client (`wayland-client` + `wl_shm` + `pixman` + `fcft` + `libghostty-vt`).
    - **Resource Constrained**: Stripped binary < 3 MB, idle memory < 15 MB, cold launch < 3 ms.
    - **Cognitive Maintainability**: Keep code small and readable. Mechanism over policy.
 3. **Core Protocol First-Class Support**:

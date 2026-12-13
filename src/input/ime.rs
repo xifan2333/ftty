@@ -1,7 +1,8 @@
 //! `text-input-v3` session state, pre-edit staging, and PTY range-edit encoding.
 
 use crate::font::CellMetrics;
-use crate::grid::{CellFlags, Grid};
+use crate::grid::CellFlags;
+use crate::parser::Terminal;
 
 /// Active pre-edit text and cursor range from the input method.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -129,7 +130,7 @@ pub fn encode_ime_edits(delete: Option<(u32, u32)>, commit: Option<&str>) -> Vec
 /// Returns `(x, y, width, height)` in surface-local pixels.
 #[must_use]
 pub fn calculate_cursor_rect(
-    grid: &Grid,
+    terminal: &Terminal,
     metrics: CellMetrics,
     padding: [u16; 2],
 ) -> (i32, i32, i32, i32) {
@@ -138,33 +139,24 @@ pub fn calculate_cursor_rect(
     let pad_x = i32::from(padding[0]);
     let pad_y = i32::from(padding[1]);
 
-    let row = grid.cursor.row.min(grid.rows.saturating_sub(1));
-    let mut col = grid.cursor.col.min(grid.cols.saturating_sub(1));
+    let rows = terminal.rows();
+    let cols = terminal.cols();
+    let row = terminal.cursor_row().min(rows.saturating_sub(1));
+    let mut col = terminal.cursor_col().min(cols.saturating_sub(1));
 
-    // If placed on a wide character spacer, anchor to the leading wide character cell
-    if row < grid.lines.len() {
-        let line = &grid.lines[row];
-        if col > 0
-            && col < line.cells.len()
-            && line.cells[col].flags.contains(CellFlags::WIDE_CHAR_SPACER)
-        {
+    let is_wide = if let Some((cells, _)) = terminal.viewport_row_cells(row) {
+        if col > 0 && col < cells.len() && cells[col].flags.contains(CellFlags::WIDE_CHAR_SPACER) {
             col -= 1;
         }
-    }
-
-    let is_wide = if row < grid.lines.len() {
-        let line = &grid.lines[row];
-        if col < line.cells.len() {
-            line.cells[col].flags.contains(CellFlags::WIDE_CHAR)
-        } else {
-            false
-        }
+        cells
+            .get(col)
+            .is_some_and(|c| c.flags.contains(CellFlags::WIDE_CHAR))
     } else {
         false
     };
 
     let width = if is_wide {
-        2.min(grid.cols.saturating_sub(col)) as i32 * cw
+        2.min(cols.saturating_sub(col)) as i32 * cw
     } else {
         cw
     };

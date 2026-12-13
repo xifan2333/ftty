@@ -21,6 +21,7 @@ pub const PIXMAN_X8R8G8B8: u32 = 0x2002_0888;
 
 pub const PIXMAN_FILTER_NEAREST: u32 = 3;
 pub const PIXMAN_FILTER_BILINEAR: u32 = 4;
+pub const PIXMAN_REPEAT_PAD: u32 = 2;
 
 /// Premultiplied 16-bit-per-channel color passed to `pixman` operations.
 #[repr(C)]
@@ -127,6 +128,7 @@ unsafe extern "C" {
     ) -> *mut c_void;
     fn pixman_image_unref(image: *mut c_void) -> c_int;
     fn pixman_image_set_transform(image: *mut c_void, transform: *const PixmanTransform) -> c_int;
+    fn pixman_image_set_repeat(image: *mut c_void, repeat: u32);
     fn pixman_image_set_filter(
         image: *mut c_void,
         filter: u32,
@@ -238,8 +240,11 @@ impl<'a> PixmanImage<'a> {
             PIXMAN_FILTER_NEAREST
         };
         // SAFETY: `self.raw` is a valid `pixman_image_t` and `transform` is copied by pixman.
+        // `PIXMAN_REPEAT_PAD` clamps edge samples (matching GL_CLAMP_TO_EDGE) so bilinear
+        // upscaling never bleeds transparent black from outside the source bounds.
         unsafe {
             let _ = pixman_image_set_transform(self.raw, transform);
+            pixman_image_set_repeat(self.raw, PIXMAN_REPEAT_PAD);
             let _ = pixman_image_set_filter(self.raw, filter, std::ptr::null(), 0);
         }
     }

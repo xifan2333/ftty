@@ -89,61 +89,6 @@ impl serde::Serialize for Rgb {
     }
 }
 
-/// Color specification for terminal text and backgrounds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Color {
-    #[default]
-    DefaultForeground,
-    DefaultBackground,
-    Indexed(u8),
-    Rgb(u8, u8, u8),
-}
-
-impl Color {
-    /// Resolves this color to an RGB value using the provided palette and defaults.
-    #[must_use]
-    pub fn to_rgb(self, palette: &[Rgb; 256], default_fg: Rgb, default_bg: Rgb) -> Rgb {
-        match self {
-            Self::DefaultForeground => default_fg,
-            Self::DefaultBackground => default_bg,
-            Self::Indexed(idx) => palette[idx as usize],
-            Self::Rgb(r, g, b) => Rgb::new(r, g, b),
-        }
-    }
-}
-
-/// Parses a color string in hex (`#RRGGBB`, `#RGB`) or X11 notation (`rgb:RR/GG/BB` or `rgb:RRRR/GGGG/BBBB`).
-#[must_use]
-pub fn parse_color_spec(s: &str) -> Option<Rgb> {
-    let s = s.trim();
-    if let Some(rest) = s.strip_prefix("rgb:") {
-        let mut parts = rest.split('/');
-        let r_str = parts.next()?;
-        let g_str = parts.next()?;
-        let b_str = parts.next()?;
-        if parts.next().is_some() {
-            return None;
-        }
-        let r = parse_x11_component(r_str)?;
-        let g = parse_x11_component(g_str)?;
-        let b = parse_x11_component(b_str)?;
-        return Some(Rgb::new(r, g, b));
-    }
-    s.parse::<Rgb>().ok()
-}
-
-fn parse_x11_component(s: &str) -> Option<u8> {
-    if !s.is_ascii() {
-        return None;
-    }
-    match s.len() {
-        1 => u8::from_str_radix(s, 16).ok().map(|v| v * 17),
-        2 => u8::from_str_radix(s, 16).ok(),
-        3 | 4 => u8::from_str_radix(&s[0..2], 16).ok(),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -160,24 +105,6 @@ mod tests {
     }
 
     #[test]
-    fn test_color_resolution() {
-        let palette = default_256_palette();
-        let fg = Rgb::new(200, 200, 200);
-        let bg = Rgb::new(20, 20, 20);
-
-        assert_eq!(Color::DefaultForeground.to_rgb(&palette, fg, bg), fg);
-        assert_eq!(Color::DefaultBackground.to_rgb(&palette, fg, bg), bg);
-        assert_eq!(
-            Color::Indexed(1).to_rgb(&palette, fg, bg),
-            Rgb::new(205, 0, 0)
-        );
-        assert_eq!(
-            Color::Rgb(42, 43, 44).to_rgb(&palette, fg, bg),
-            Rgb::new(42, 43, 44)
-        );
-    }
-
-    #[test]
     fn test_rgb_from_hex_and_serde() {
         assert_eq!("#181818".parse::<Rgb>().unwrap(), Rgb::new(24, 24, 24));
         assert_eq!("181818".parse::<Rgb>().unwrap(), Rgb::new(24, 24, 24));
@@ -189,21 +116,5 @@ mod tests {
         assert!("#1234".parse::<Rgb>().is_err());
         assert!("aéabc".parse::<Rgb>().is_err());
         assert!("#éff".parse::<Rgb>().is_err());
-    }
-
-    #[test]
-    fn test_parse_color_spec() {
-        assert_eq!(parse_color_spec("#181818"), Some(Rgb::new(24, 24, 24)));
-        assert_eq!(parse_color_spec("#fff"), Some(Rgb::new(255, 255, 255)));
-        assert_eq!(parse_color_spec("rgb:18/24/36"), Some(Rgb::new(24, 36, 54)));
-        assert_eq!(
-            parse_color_spec("rgb:1818/2424/3636"),
-            Some(Rgb::new(24, 36, 54))
-        );
-        assert_eq!(parse_color_spec("invalid"), None);
-        assert_eq!(parse_color_spec("rgb:€/00/00"), None);
-        assert_eq!(parse_color_spec("rgb:00/€/00"), None);
-        assert_eq!(parse_color_spec("rgb:00/00/€€"), None);
-        assert_eq!(parse_color_spec("rgb:😀/00/00"), None);
     }
 }

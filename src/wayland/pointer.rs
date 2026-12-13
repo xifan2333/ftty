@@ -16,7 +16,6 @@ impl AppState {
         config: &'a crate::config::Config,
         keyboard: &'a crate::input::KeyboardHandler,
         wayland: &'a WaylandState,
-        hyperlink_resolver: Option<&'a dyn Fn(u32) -> Option<&'a str>>,
     ) -> PointerContext<'a> {
         let scale = if wayland.is_fractional_scale_active() {
             wayland.scale_factor.max(0.1)
@@ -24,30 +23,25 @@ impl AppState {
             1.0
         };
         PointerContext::new(
-            &terminal.grid,
+            terminal,
             font_mgr.metrics,
             scale,
             [config.padding_x(), config.padding_y()],
             keyboard.modifiers(),
-            &terminal.mouse,
+            terminal.mouse_state(),
             f64::from(config.scroll_multiplier()),
-            terminal.grid.is_alt_screen(),
-            hyperlink_resolver,
+            terminal.is_alt_screen(),
         )
     }
 
     /// Builds transient layout and metrics context for pointer operations.
-    pub(crate) fn pointer_ctx<'a>(
-        &'a self,
-        hyperlink_resolver: Option<&'a dyn Fn(u32) -> Option<&'a str>>,
-    ) -> PointerContext<'a> {
+    pub(crate) fn pointer_ctx(&self) -> PointerContext<'_> {
         Self::make_pointer_context(
             &self.session.terminal,
             &self.font_mgr,
             &self.config,
             &self.keyboard,
             &self.wayland,
-            hyperlink_resolver,
         )
     }
 
@@ -73,13 +67,9 @@ impl AppState {
             if lines < 0 {
                 self.session
                     .terminal
-                    .grid
                     .scroll_viewport_up(lines.unsigned_abs() as usize);
             } else {
-                self.session
-                    .terminal
-                    .grid
-                    .scroll_viewport_down(lines as usize);
+                self.session.terminal.scroll_viewport_down(lines as usize);
             }
             let (_, shape_update) =
                 self.with_pointer_ctx(|pointer, ctx| pointer.update_hover_state(ctx));
@@ -105,14 +95,12 @@ impl AppState {
         &mut self,
         run: impl for<'x> FnOnce(&mut PointerController, &PointerContext<'x>) -> R,
     ) -> R {
-        let resolver = |id: u32| self.session.terminal.hyperlink_url(id);
         let ctx = Self::make_pointer_context(
             &self.session.terminal,
             &self.font_mgr,
             &self.config,
             &self.keyboard,
             &self.wayland,
-            Some(&resolver),
         );
         run(&mut self.pointer, &ctx)
     }
@@ -227,16 +215,14 @@ impl AppState {
     /// Returns the resolved URL at the current pointer position if one exists.
     #[must_use]
     pub fn url_at_pointer(&self) -> Option<String> {
-        let resolver = |id: u32| self.session.terminal.hyperlink_url(id);
-        let ctx = self.pointer_ctx(Some(&resolver));
+        let ctx = self.pointer_ctx();
         self.pointer.url_at_pointer(&ctx)
     }
 
     /// Returns the absolute `(line, screen_row, col)` grid coordinates under the surface-relative pointer position.
     #[must_use]
     pub fn cell_at_pointer(&self, surface_x: f64, surface_y: f64) -> (usize, usize, usize) {
-        let resolver = |id: u32| self.session.terminal.hyperlink_url(id);
-        let ctx = self.pointer_ctx(Some(&resolver));
+        let ctx = self.pointer_ctx();
         PointerController::cell_at_coords(surface_x, surface_y, &ctx)
     }
 
@@ -245,8 +231,7 @@ impl AppState {
     /// Mouse reports are suppressed while tracking is disabled and while Shift is held,
     /// which is the conventional override that hands the pointer back to text selection.
     pub fn mouse_report_bytes(&self, button: u8, pressed: bool, motion: bool) -> Option<Vec<u8>> {
-        let resolver = |id: u32| self.session.terminal.hyperlink_url(id);
-        let ctx = self.pointer_ctx(Some(&resolver));
+        let ctx = self.pointer_ctx();
         if !ctx.mouse_mode.is_reporting() {
             return None;
         }

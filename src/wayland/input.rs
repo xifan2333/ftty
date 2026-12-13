@@ -118,7 +118,7 @@ impl AppState {
         if self.wayland.surface.as_ref() != Some(surface) {
             return;
         }
-        if self.session.terminal.focus_reporting {
+        if self.session.terminal.focus_reporting() {
             self.session.write_input_bytes(b"\x1b[I");
         }
         self.ime.active = true;
@@ -139,7 +139,7 @@ impl AppState {
         if self.wayland.surface.as_ref() != Some(surface) {
             return;
         }
-        if self.session.terminal.focus_reporting {
+        if self.session.terminal.focus_reporting() {
             self.session.write_input_bytes(b"\x1b[O");
         }
         self.ime.clear();
@@ -164,8 +164,8 @@ impl AppState {
         if pressed && let Some(action) = self.keyboard.check_action(key, &self.config.keybindings) {
             self.handle_key_action(action, Some(qh), Some(conn));
         } else if let Some(bytes) = self.keyboard.handle_key_event(key, pressed, false) {
-            if pressed && self.config.auto_scroll() && !self.session.terminal.grid.is_alt_screen() {
-                self.session.terminal.grid.scroll_viewport_bottom();
+            if pressed && self.config.auto_scroll() && !self.session.terminal.is_alt_screen() {
+                self.session.terminal.scroll_viewport_bottom();
             }
             self.session.write_input_bytes(&bytes);
         }

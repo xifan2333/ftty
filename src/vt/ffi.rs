@@ -3,15 +3,11 @@
 //! Linked statically from the prebuilt archive (`target/vendor/libghostty-vt/lib/libghostty-vt.a`
 //! or `GHOSTTY_VT_LIB_DIR`) or dynamically from system `libghostty-vt` via `pkg-config`.
 
-// Removed once `session.rs`, `render/`, and `event_loop.rs` switch over to `vt`.
-#![allow(dead_code)]
-
 use std::ffi::{c_int, c_void};
 
 pub type GhosttyResult = c_int;
 pub const GHOSTTY_SUCCESS: GhosttyResult = 0;
 pub const GHOSTTY_OUT_OF_SPACE: GhosttyResult = -3;
-pub const GHOSTTY_NO_VALUE: GhosttyResult = -4;
 
 pub type GhosttyTerminal = *mut c_void;
 pub type GhosttyRenderState = *mut c_void;
@@ -34,7 +30,6 @@ pub const fn ghostty_mode_new(value: u16, ansi: bool) -> GhosttyMode {
 // DEC private modes (ansi = false)
 pub const MODE_CURSOR_KEYS: GhosttyMode = ghostty_mode_new(1, false);
 pub const MODE_MOUSE_X10: GhosttyMode = ghostty_mode_new(9, false);
-pub const MODE_CURSOR_VISIBLE: GhosttyMode = ghostty_mode_new(25, false);
 pub const MODE_MOUSE_NORMAL: GhosttyMode = ghostty_mode_new(1000, false);
 pub const MODE_MOUSE_BUTTON: GhosttyMode = ghostty_mode_new(1002, false);
 pub const MODE_MOUSE_ANY: GhosttyMode = ghostty_mode_new(1003, false);
@@ -45,6 +40,7 @@ pub const MODE_MOUSE_ALT_SCROLL: GhosttyMode = ghostty_mode_new(1007, false);
 pub const MODE_MOUSE_URXVT: GhosttyMode = ghostty_mode_new(1015, false);
 pub const MODE_BRACKETED_PASTE: GhosttyMode = ghostty_mode_new(2004, false);
 pub const MODE_SYNCHRONIZED_OUTPUT: GhosttyMode = ghostty_mode_new(2026, false);
+pub const MODE_GRAPHEME_CLUSTER: GhosttyMode = ghostty_mode_new(2027, false);
 pub const MODE_IN_BAND_SIZE_REPORTS: GhosttyMode = ghostty_mode_new(2048, false);
 
 // Cursor styles (GhosttyCursorStyle)
@@ -61,7 +57,6 @@ pub const IMAGE_LAYER_ABOVE_TEXT: c_int = 2;
 // Kitty image formats (GhosttyKittyImageFormat)
 pub const KITTY_IMAGE_FORMAT_RGB: c_int = 0;
 pub const KITTY_IMAGE_FORMAT_RGBA: c_int = 1;
-pub const KITTY_IMAGE_FORMAT_PNG: c_int = 2;
 pub const KITTY_IMAGE_FORMAT_GRAY_ALPHA: c_int = 3;
 pub const KITTY_IMAGE_FORMAT_GRAY: c_int = 4;
 
@@ -84,6 +79,7 @@ pub const TERM_OPT_KITTY_IMAGE_MEDIUM_SHARED_MEM: c_int = 19;
 pub const TERM_OPT_DEFAULT_CURSOR_STYLE: c_int = 23;
 pub const TERM_OPT_CLIPBOARD_WRITE: c_int = 27;
 pub const TERM_OPT_SCROLLBACK_MAX_LINES: c_int = 29;
+pub const TERM_OPT_MODE_DEFAULT: c_int = 34;
 pub const TERM_OPT_MODE: c_int = 35;
 pub const TERM_OPT_RENDER_HOLD: c_int = 42;
 
@@ -106,16 +102,15 @@ pub const TERM_DATA_VIEWPORT_ACTIVE: c_int = 32;
 pub const TERM_DATA_MODE: c_int = 37;
 
 // Active screen enum (GhosttyTerminalScreen)
-pub const SCREEN_PRIMARY: c_int = 0;
 pub const SCREEN_ALTERNATE: c_int = 1;
 
 // Scroll viewport tags (GhosttyTerminalScrollViewportTag)
 pub const SCROLL_TOP: c_int = 0;
 pub const SCROLL_BOTTOM: c_int = 1;
 pub const SCROLL_DELTA: c_int = 2;
+pub const SCROLL_DELTA_PROMPT: c_int = 4;
 
 // Point tags (GhosttyPointTag)
-pub const POINT_ACTIVE: c_int = 0;
 pub const POINT_VIEWPORT: c_int = 1;
 pub const POINT_SCREEN: c_int = 2;
 
@@ -125,7 +120,6 @@ pub const CELL_DATA_WIDE: c_int = 3;
 pub const CELL_DATA_HAS_HYPERLINK: c_int = 7;
 
 // Cell wide enum (GhosttyCellWide)
-pub const CELL_WIDE_NARROW: c_int = 0;
 pub const CELL_WIDE_WIDE: c_int = 1;
 pub const CELL_WIDE_SPACER_TAIL: c_int = 2;
 pub const CELL_WIDE_SPACER_HEAD: c_int = 3;
@@ -144,7 +138,6 @@ pub const RS_DATA_IMAGE_ITERATOR: c_int = 22;
 // Render state row data keys (GhosttyRenderStateRowData)
 pub const RS_ROW_DATA_RAW: c_int = 2;
 pub const RS_ROW_DATA_CELLS: c_int = 3;
-pub const RS_ROW_DATA_VIEWPORT_Y: c_int = 6;
 
 // Render state row cells data keys (GhosttyRenderStateRowCellsData)
 pub const RS_CELL_DATA_RAW: c_int = 1;
@@ -188,14 +181,12 @@ pub const STYLE_UNDERLINE_MASK: u16 = 0x7 << STYLE_UNDERLINE_SHIFT;
 
 // SGR underline values (GhosttySgrUnderline)
 pub const SGR_UNDERLINE_NONE: u16 = 0;
-pub const SGR_UNDERLINE_SINGLE: u16 = 1;
 pub const SGR_UNDERLINE_DOUBLE: u16 = 2;
 pub const SGR_UNDERLINE_CURLY: u16 = 3;
 pub const SGR_UNDERLINE_DOTTED: u16 = 4;
 pub const SGR_UNDERLINE_DASHED: u16 = 5;
 
 // Style color tags
-pub const STYLE_COLOR_NONE: u8 = 0;
 pub const STYLE_COLOR_PALETTE: u8 = 1;
 pub const STYLE_COLOR_RGB: u8 = 2;
 
@@ -450,7 +441,6 @@ pub type GhosttyTerminalClipboardWriteFn = unsafe extern "C" fn(
 
 unsafe extern "C" {
     pub fn ghostty_alloc(allocator: GhosttyAllocatorPtr, len: usize) -> *mut u8;
-    pub fn ghostty_free(allocator: GhosttyAllocatorPtr, ptr: *mut u8, len: usize);
     pub fn ghostty_sys_set(option: c_int, value: *const c_void) -> GhosttyResult;
 
     pub fn ghostty_terminal_new(
@@ -508,6 +498,10 @@ unsafe extern "C" {
         buf: *mut u8,
         buf_len: usize,
         out_written: *mut usize,
+    ) -> GhosttyResult;
+    pub fn ghostty_grid_ref_style(
+        ref_: *const GhosttyGridRef,
+        out_style: *mut GhosttyStyle,
     ) -> GhosttyResult;
 
     pub fn ghostty_cell_get(cell: GhosttyCell, data: c_int, out: *mut c_void) -> GhosttyResult;

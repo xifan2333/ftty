@@ -165,9 +165,6 @@ impl Dispatch<WlDataOffer, ()> for AppState {
 impl AppState {
     /// Sets the clipboard content internally and offers it through the Wayland data device.
     pub fn set_clipboard_text(&mut self, text: String, qh: Option<&QueueHandle<Self>>) {
-        self.session
-            .terminal
-            .set_clipboard_content(Some(text.clone()));
         self.clipboard_text = Some(text);
 
         if let (Some(qh), Some(manager), Some(device)) = (
@@ -186,10 +183,7 @@ impl AppState {
 
     /// Copies the currently selected text to the Wayland clipboard and internal buffer.
     pub fn copy_selection(&mut self, qh: Option<&QueueHandle<Self>>) {
-        let text = self
-            .pointer
-            .selection
-            .extract_text(&self.session.terminal.grid);
+        let text = self.pointer.selection.extract_text(&self.session.terminal);
         if text.is_empty() {
             return;
         }

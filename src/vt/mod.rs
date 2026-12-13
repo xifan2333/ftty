@@ -5,9 +5,6 @@
 //! Kitty Graphics Protocol PNG payloads, and exposes pure-Rust render snapshots and
 //! grid queries for selection, hyperlinks, and URL detection.
 
-// Removed once `session.rs`, `render/`, and `event_loop.rs` switch over to `vt`.
-#![allow(dead_code)]
-
 pub mod ffi;
 
 use std::ffi::{c_int, c_void};
@@ -21,19 +18,19 @@ use crate::input::mouse::{MouseEncoding, MouseTracking};
 use ffi::{
     CELL_DATA_CODEPOINT, CELL_DATA_HAS_HYPERLINK, CELL_DATA_WIDE, CELL_WIDE_SPACER_HEAD,
     CELL_WIDE_SPACER_TAIL, CELL_WIDE_WIDE, CURSOR_STYLE_BAR, CURSOR_STYLE_BLOCK,
-    CURSOR_STYLE_BLOCK_HOLLOW, CURSOR_STYLE_UNDERLINE, GHOSTTY_NO_VALUE, GHOSTTY_OUT_OF_SPACE,
-    GHOSTTY_SUCCESS, GhosttyAllocatorPtr, GhosttyCell, GhosttyClipboardWrite,
-    GhosttyCodepointBuffer, GhosttyColorRgb, GhosttyGridRef, GhosttyKittyGraphics,
-    GhosttyKittyGraphicsImage, GhosttyMode, GhosttyPoint, GhosttyPointCoordinate,
-    GhosttyPointValue, GhosttyRenderState, GhosttyRenderStateColors, GhosttyRenderStateCursor,
-    GhosttyRenderStateImageIterator, GhosttyRenderStateRowCells, GhosttyRenderStateRowIterator,
-    GhosttyRow, GhosttyScrollViewportValue, GhosttyString, GhosttyStyle, GhosttySysImage,
-    GhosttyTerminal, GhosttyTerminalModeConfig, GhosttyTerminalScrollViewport,
-    GhosttyTerminalScrollbar, IMAGE_LAYER_ABOVE_TEXT, IMAGE_LAYER_BELOW_BACKGROUND,
-    IMAGE_LAYER_BELOW_TEXT, KITTY_IMAGE_FORMAT_GRAY, KITTY_IMAGE_FORMAT_GRAY_ALPHA,
-    KITTY_IMAGE_FORMAT_RGB, KITTY_IMAGE_FORMAT_RGBA, KITTY_IMG_DATA_FORMAT,
-    KITTY_IMG_DATA_GENERATION, KITTY_IMG_DATA_HEIGHT, KITTY_IMG_DATA_PIXELS, KITTY_IMG_DATA_WIDTH,
-    MODE_BRACKETED_PASTE, MODE_CURSOR_KEYS, MODE_FOCUS_EVENT, MODE_IN_BAND_SIZE_REPORTS,
+    CURSOR_STYLE_BLOCK_HOLLOW, CURSOR_STYLE_UNDERLINE, GHOSTTY_OUT_OF_SPACE, GHOSTTY_SUCCESS,
+    GhosttyAllocatorPtr, GhosttyCell, GhosttyClipboardWrite, GhosttyCodepointBuffer,
+    GhosttyColorRgb, GhosttyGridRef, GhosttyKittyGraphics, GhosttyKittyGraphicsImage, GhosttyMode,
+    GhosttyPoint, GhosttyPointCoordinate, GhosttyPointValue, GhosttyRenderState,
+    GhosttyRenderStateColors, GhosttyRenderStateCursor, GhosttyRenderStateImageIterator,
+    GhosttyRenderStateRowCells, GhosttyRenderStateRowIterator, GhosttyRow,
+    GhosttyScrollViewportValue, GhosttyString, GhosttyStyle, GhosttySysImage, GhosttyTerminal,
+    GhosttyTerminalModeConfig, GhosttyTerminalScrollViewport, GhosttyTerminalScrollbar,
+    IMAGE_LAYER_ABOVE_TEXT, IMAGE_LAYER_BELOW_BACKGROUND, IMAGE_LAYER_BELOW_TEXT,
+    KITTY_IMAGE_FORMAT_GRAY, KITTY_IMAGE_FORMAT_GRAY_ALPHA, KITTY_IMAGE_FORMAT_RGB,
+    KITTY_IMAGE_FORMAT_RGBA, KITTY_IMG_DATA_FORMAT, KITTY_IMG_DATA_GENERATION,
+    KITTY_IMG_DATA_HEIGHT, KITTY_IMG_DATA_PIXELS, KITTY_IMG_DATA_WIDTH, MODE_BRACKETED_PASTE,
+    MODE_CURSOR_KEYS, MODE_FOCUS_EVENT, MODE_GRAPHEME_CLUSTER, MODE_IN_BAND_SIZE_REPORTS,
     MODE_MOUSE_ALT_SCROLL, MODE_MOUSE_ANY, MODE_MOUSE_BUTTON, MODE_MOUSE_NORMAL, MODE_MOUSE_SGR,
     MODE_MOUSE_URXVT, MODE_MOUSE_UTF8, MODE_MOUSE_X10, MODE_SYNCHRONIZED_OUTPUT, POINT_SCREEN,
     POINT_VIEWPORT, ROW_DATA_WRAP, RS_CELL_DATA_BG_COLOR, RS_CELL_DATA_FG_COLOR,
@@ -43,21 +40,21 @@ use ffi::{
     RS_IMG_DATA_IMAGE_ID, RS_IMG_DATA_LAYER, RS_IMG_DATA_PIXEL_HEIGHT, RS_IMG_DATA_PIXEL_WIDTH,
     RS_IMG_DATA_SOURCE_HEIGHT, RS_IMG_DATA_SOURCE_WIDTH, RS_IMG_DATA_SOURCE_X,
     RS_IMG_DATA_SOURCE_Y, RS_IMG_DATA_VIEWPORT_COL, RS_IMG_DATA_VIEWPORT_ROW, RS_IMG_DATA_Z,
-    RS_ROW_DATA_CELLS, RS_ROW_DATA_RAW, SCREEN_ALTERNATE, SCROLL_BOTTOM, SCROLL_DELTA, SCROLL_TOP,
-    SGR_UNDERLINE_CURLY, SGR_UNDERLINE_DASHED, SGR_UNDERLINE_DOTTED, SGR_UNDERLINE_DOUBLE,
-    SGR_UNDERLINE_NONE, STYLE_COLOR_PALETTE, STYLE_COLOR_RGB, STYLE_FLAG_BOLD, STYLE_FLAG_FAINT,
-    STYLE_FLAG_INVERSE, STYLE_FLAG_INVISIBLE, STYLE_FLAG_ITALIC, STYLE_FLAG_STRIKETHROUGH,
-    STYLE_UNDERLINE_MASK, STYLE_UNDERLINE_SHIFT, SYS_OPT_DECODE_PNG, TERM_DATA_ACTIVE_SCREEN,
-    TERM_DATA_COLS, TERM_DATA_CURSOR_VISIBLE, TERM_DATA_CURSOR_X, TERM_DATA_CURSOR_Y,
-    TERM_DATA_KITTY_GRAPHICS, TERM_DATA_KITTY_KEYBOARD_FLAGS, TERM_DATA_MODE,
-    TERM_DATA_MOUSE_TRACKING, TERM_DATA_PWD, TERM_DATA_ROWS, TERM_DATA_SCROLLBACK_ROWS,
-    TERM_DATA_SCROLLBAR, TERM_DATA_TITLE, TERM_DATA_TOTAL_ROWS, TERM_DATA_VIEWPORT_ACTIVE,
-    TERM_OPT_BELL, TERM_OPT_CLIPBOARD_WRITE, TERM_OPT_COLOR_BACKGROUND, TERM_OPT_COLOR_CURSOR,
-    TERM_OPT_COLOR_FOREGROUND, TERM_OPT_COLOR_PALETTE, TERM_OPT_DEFAULT_CURSOR_STYLE,
-    TERM_OPT_KITTY_IMAGE_MEDIUM_FILE, TERM_OPT_KITTY_IMAGE_MEDIUM_SHARED_MEM,
-    TERM_OPT_KITTY_IMAGE_MEDIUM_TEMP_FILE, TERM_OPT_KITTY_IMAGE_STORAGE_LIMIT, TERM_OPT_MODE,
-    TERM_OPT_RENDER_HOLD, TERM_OPT_SCROLLBACK_MAX_LINES, TERM_OPT_TITLE_CHANGED, TERM_OPT_USERDATA,
-    TERM_OPT_WRITE_PTY,
+    RS_ROW_DATA_CELLS, RS_ROW_DATA_RAW, SCREEN_ALTERNATE, SCROLL_BOTTOM, SCROLL_DELTA,
+    SCROLL_DELTA_PROMPT, SCROLL_TOP, SGR_UNDERLINE_CURLY, SGR_UNDERLINE_DASHED,
+    SGR_UNDERLINE_DOTTED, SGR_UNDERLINE_DOUBLE, SGR_UNDERLINE_NONE, STYLE_COLOR_PALETTE,
+    STYLE_COLOR_RGB, STYLE_FLAG_BOLD, STYLE_FLAG_FAINT, STYLE_FLAG_INVERSE, STYLE_FLAG_INVISIBLE,
+    STYLE_FLAG_ITALIC, STYLE_FLAG_STRIKETHROUGH, STYLE_UNDERLINE_MASK, STYLE_UNDERLINE_SHIFT,
+    SYS_OPT_DECODE_PNG, TERM_DATA_ACTIVE_SCREEN, TERM_DATA_COLS, TERM_DATA_CURSOR_VISIBLE,
+    TERM_DATA_CURSOR_X, TERM_DATA_CURSOR_Y, TERM_DATA_KITTY_GRAPHICS,
+    TERM_DATA_KITTY_KEYBOARD_FLAGS, TERM_DATA_MODE, TERM_DATA_MOUSE_TRACKING, TERM_DATA_PWD,
+    TERM_DATA_ROWS, TERM_DATA_SCROLLBACK_ROWS, TERM_DATA_SCROLLBAR, TERM_DATA_TITLE,
+    TERM_DATA_TOTAL_ROWS, TERM_DATA_VIEWPORT_ACTIVE, TERM_OPT_BELL, TERM_OPT_CLIPBOARD_WRITE,
+    TERM_OPT_COLOR_BACKGROUND, TERM_OPT_COLOR_CURSOR, TERM_OPT_COLOR_FOREGROUND,
+    TERM_OPT_COLOR_PALETTE, TERM_OPT_DEFAULT_CURSOR_STYLE, TERM_OPT_KITTY_IMAGE_MEDIUM_FILE,
+    TERM_OPT_KITTY_IMAGE_MEDIUM_SHARED_MEM, TERM_OPT_KITTY_IMAGE_MEDIUM_TEMP_FILE,
+    TERM_OPT_KITTY_IMAGE_STORAGE_LIMIT, TERM_OPT_MODE, TERM_OPT_MODE_DEFAULT, TERM_OPT_RENDER_HOLD,
+    TERM_OPT_SCROLLBACK_MAX_LINES, TERM_OPT_TITLE_CHANGED, TERM_OPT_USERDATA, TERM_OPT_WRITE_PTY,
 };
 
 /// Default Kitty Graphics image cache budget (64 MiB).
@@ -325,6 +322,14 @@ pub struct VtRenderColors {
     pub palette: [Rgb; 256],
 }
 
+/// Minimal cell text metadata extracted via `grid_ref` for selection and URL detection.
+#[derive(Debug, Clone)]
+pub struct VtTextCell {
+    pub c: char,
+    pub cluster: Option<String>,
+    pub flags: CellFlags,
+}
+
 /// Complete immutable snapshot of one viewport frame for `pixman` rendering.
 pub struct VtRenderFrame {
     pub cols: usize,
@@ -411,6 +416,15 @@ impl VtTerminal {
         let clip_cb: ffi::GhosttyTerminalClipboardWriteFn = on_clipboard_write;
         let storage_limit = KITTY_IMAGE_STORAGE_LIMIT_BYTES;
         let enable_medium = true;
+        let temp_dir = b"/tmp";
+        let temp_dir_str = GhosttyString {
+            ptr: temp_dir.as_ptr(),
+            len: temp_dir.len(),
+        };
+        let grapheme_mode = GhosttyTerminalModeConfig {
+            mode: MODE_GRAPHEME_CLUSTER,
+            value: true,
+        };
 
         // SAFETY: `self.raw` is valid and `userdata` points to `self.effects` (heap Box)
         // which outlives `self.raw` (freed in `Drop` before `self.effects` drops).
@@ -436,12 +450,17 @@ impl VtTerminal {
             let _ = ffi::ghostty_terminal_set(
                 self.raw,
                 TERM_OPT_KITTY_IMAGE_MEDIUM_TEMP_FILE,
-                std::ptr::from_ref(&enable_medium).cast(),
+                std::ptr::from_ref(&temp_dir_str).cast(),
             );
             let _ = ffi::ghostty_terminal_set(
                 self.raw,
                 TERM_OPT_KITTY_IMAGE_MEDIUM_SHARED_MEM,
                 std::ptr::from_ref(&enable_medium).cast(),
+            );
+            let _ = ffi::ghostty_terminal_set(
+                self.raw,
+                TERM_OPT_MODE_DEFAULT,
+                std::ptr::from_ref(&grapheme_mode).cast(),
             );
         }
         self.set_max_scrollback(max_scrollback_lines);
@@ -626,6 +645,18 @@ impl VtTerminal {
             value: GhosttyScrollViewportValue { delta: 0 },
         };
         // SAFETY: `self.raw` is valid.
+        unsafe {
+            let _ = ffi::ghostty_terminal_scroll_viewport(self.raw, behavior);
+        }
+    }
+
+    /// Scrolls the viewport by `delta` OSC 133 semantic prompts (negative = previous, positive = next).
+    pub fn scroll_to_prompt(&mut self, delta: isize) {
+        let behavior = GhosttyTerminalScrollViewport {
+            tag: SCROLL_DELTA_PROMPT,
+            value: GhosttyScrollViewportValue { delta },
+        };
+        // SAFETY: `self.raw` is valid and `SCROLL_DELTA_PROMPT` reads `delta_prompt` (isize).
         unsafe {
             let _ = ffi::ghostty_terminal_scroll_viewport(self.raw, behavior);
         }
@@ -938,31 +969,101 @@ impl VtTerminal {
         read_grid_ref_uri(&grid_ref)
     }
 
-    /// Reads plain text of a single screen-space line (`0` = oldest scrollback row).
+    /// Reads the OSC 8 hyperlink span `(start_col, end_col, uri)` at viewport `(row, col)`.
     #[must_use]
-    pub fn screen_row_text(&self, abs_line: usize) -> Option<(String, bool)> {
+    pub fn hyperlink_span_at_viewport(
+        &self,
+        row: usize,
+        col: usize,
+    ) -> Option<(usize, usize, String)> {
+        let uri = self.hyperlink_at_viewport(row, col)?;
         let cols = self.cols();
-        let y = u32::try_from(abs_line).ok()?;
-        let mut out = String::with_capacity(cols);
+        let mut start = col;
+        while start > 0 && self.hyperlink_at_viewport(row, start - 1).as_deref() == Some(&uri) {
+            start -= 1;
+        }
+        let mut end = col;
+        while end + 1 < cols && self.hyperlink_at_viewport(row, end + 1).as_deref() == Some(&uri) {
+            end += 1;
+        }
+        Some((start, end, uri))
+    }
+
+    /// Reads text cells and wrap flag for one row in `point_tag` coordinates (`POINT_VIEWPORT` or `POINT_SCREEN`).
+    #[must_use]
+    fn row_cells_in_space(&self, point_tag: c_int, row: usize) -> Option<(Vec<VtTextCell>, bool)> {
+        let cols = self.cols();
+        let y = u32::try_from(row).ok()?;
+        let mut cells = Vec::with_capacity(cols);
         let mut wrapped = false;
         for col in 0..cols {
             let mut grid_ref = GhosttyGridRef::default();
             let point = GhosttyPoint {
-                tag: POINT_SCREEN,
+                tag: point_tag,
                 value: GhosttyPointValue {
                     coordinate: GhosttyPointCoordinate { x: col as u16, y },
                 },
             };
             // SAFETY: `self.raw` is live and `grid_ref` is stack output storage.
-            let res = unsafe { ffi::ghostty_terminal_grid_ref(self.raw, point, &mut grid_ref) };
-            if res != GHOSTTY_SUCCESS {
+            if unsafe { ffi::ghostty_terminal_grid_ref(self.raw, point, &mut grid_ref) }
+                != GHOSTTY_SUCCESS
+            {
                 return None;
             }
             if col == 0 {
                 wrapped = read_grid_ref_row_wrapped(&grid_ref);
             }
-            append_grid_ref_cell_text(&grid_ref, &mut out);
+            cells.push(read_grid_ref_text_cell(&grid_ref));
         }
+        Some((cells, wrapped))
+    }
+
+    /// Reads text cells and wrap flag for a visible viewport row (`0..rows`).
+    #[must_use]
+    pub fn viewport_row_cells(&self, row: usize) -> Option<(Vec<VtTextCell>, bool)> {
+        self.row_cells_in_space(POINT_VIEWPORT, row)
+    }
+
+    /// Reads text cells and wrap flag for an absolute screen row (`0..total_rows`).
+    #[must_use]
+    pub fn screen_row_cells(&self, abs_line: usize) -> Option<(Vec<VtTextCell>, bool)> {
+        self.row_cells_in_space(POINT_SCREEN, abs_line)
+    }
+
+    /// Extracts plain text across all currently visible viewport rows.
+    #[must_use]
+    pub fn extract_visible_text(&self) -> String {
+        let rows = self.rows();
+        let mut out = String::new();
+        for r in 0..rows {
+            let Some((cells, wrapped)) = self.viewport_row_cells(r) else {
+                break;
+            };
+            append_text_cells_trimmed(&cells, wrapped, r + 1 < rows, &mut out);
+        }
+        out
+    }
+
+    /// Extracts plain text across scrollback history plus visible screen rows.
+    #[must_use]
+    pub fn extract_scrollback_text(&self) -> String {
+        let total = self.total_rows();
+        let mut out = String::new();
+        for abs_line in 0..total {
+            let Some((cells, wrapped)) = self.screen_row_cells(abs_line) else {
+                break;
+            };
+            append_text_cells_trimmed(&cells, wrapped, abs_line + 1 < total, &mut out);
+        }
+        out
+    }
+
+    /// Reads plain text of a single screen-space line (`0` = oldest scrollback row).
+    #[must_use]
+    pub fn screen_row_text(&self, abs_line: usize) -> Option<(String, bool)> {
+        let (cells, wrapped) = self.screen_row_cells(abs_line)?;
+        let mut out = String::with_capacity(cells.len());
+        append_text_cells_range(&cells, 0, cells.len(), &mut out);
         Some((out, wrapped))
     }
 
@@ -1613,34 +1714,68 @@ fn read_grid_ref_row_wrapped(grid_ref: &GhosttyGridRef) -> bool {
     wrapped
 }
 
-fn append_grid_ref_cell_text(grid_ref: &GhosttyGridRef, out: &mut String) {
+/// Appends printable text from `cells[from..to]`, skipping wide/wrap spacers.
+pub fn append_text_cells_range(cells: &[VtTextCell], from: usize, to: usize, out: &mut String) {
+    let end = to.min(cells.len());
+    for cell in &cells[from.min(end)..end] {
+        if cell
+            .flags
+            .intersects(CellFlags::WIDE_CHAR_SPACER | CellFlags::WRAP_SPACER)
+        {
+            continue;
+        }
+        if let Some(cluster) = &cell.cluster {
+            out.push_str(cluster);
+        } else {
+            out.push(cell.c);
+        }
+    }
+}
+
+fn append_text_cells_trimmed(
+    cells: &[VtTextCell],
+    wrapped: bool,
+    has_next: bool,
+    out: &mut String,
+) {
+    let mut line = String::with_capacity(cells.len());
+    append_text_cells_range(cells, 0, cells.len(), &mut line);
+    if !wrapped {
+        let trimmed = line.trim_end_matches(' ').len();
+        line.truncate(trimmed);
+    }
+    out.push_str(&line);
+    if !wrapped && has_next {
+        out.push('\n');
+    }
+}
+
+fn read_grid_ref_text_cell(grid_ref: &GhosttyGridRef) -> VtTextCell {
     let mut cell: GhosttyCell = 0;
     let mut wide: c_int = 0;
+    let mut style = GhosttyStyle::default();
     // SAFETY: `grid_ref` is valid.
     unsafe {
         if ffi::ghostty_grid_ref_cell(grid_ref, &mut cell) != GHOSTTY_SUCCESS {
-            return;
+            return VtTextCell {
+                c: ' ',
+                cluster: None,
+                flags: CellFlags::empty(),
+            };
         }
         let _ = ffi::ghostty_cell_get(cell, CELL_DATA_WIDE, std::ptr::from_mut(&mut wide).cast());
+        let _ = ffi::ghostty_grid_ref_style(grid_ref, &mut style);
     }
-    if wide == CELL_WIDE_SPACER_TAIL || wide == CELL_WIDE_SPACER_HEAD {
-        return;
-    }
+    let flags = style_flags_to_cell_flags(&style, wide);
     let mut cps = [0u32; 16];
     let mut written = 0usize;
     // SAFETY: `cps` holds 16 writable `u32` slots.
     let res = unsafe {
         ffi::ghostty_grid_ref_graphemes(grid_ref, cps.as_mut_ptr(), cps.len(), &mut written)
     };
-    if res == GHOSTTY_SUCCESS && written > 0 {
-        for &cp in &cps[..written.min(cps.len())] {
-            if let Some(ch) = char::from_u32(cp).filter(|&c| c != '\0') {
-                out.push(ch);
-            }
-        }
-        return;
-    }
-    if res == GHOSTTY_NO_VALUE || written == 0 {
+    let (c, cluster) = if res == GHOSTTY_SUCCESS && written > 0 {
+        codepoints_to_cell_text(&cps[..written.min(cps.len())])
+    } else {
         let mut cp = 0u32;
         // SAFETY: `cell` is valid.
         unsafe {
@@ -1650,8 +1785,12 @@ fn append_grid_ref_cell_text(grid_ref: &GhosttyGridRef, out: &mut String) {
                 std::ptr::from_mut(&mut cp).cast(),
             );
         }
-        out.push(char::from_u32(cp).filter(|&c| c != '\0').unwrap_or(' '));
-    }
+        (
+            char::from_u32(cp).filter(|&ch| ch != '\0').unwrap_or(' '),
+            None,
+        )
+    };
+    VtTextCell { c, cluster, flags }
 }
 
 #[cfg(test)]

@@ -655,14 +655,13 @@ mod tests {
 
     mod ime_tests {
         use crate::font::CellMetrics;
-        use crate::grid::{CellFlags, Grid};
         use crate::input::ime::*;
+        use crate::parser::Terminal;
 
         #[test]
         fn test_ime_batch_application_order() {
             let mut ime = ImeState::new();
 
-            // Stage delete, commit, and preedit out of order
             ime.stage_commit(Some("你好".to_string()));
             ime.stage_delete(2, 0);
             ime.stage_preedit(Some("test".to_string()), 0, 4);
@@ -679,7 +678,6 @@ mod tests {
                 })
             );
 
-            // Subsequent commit without preedit update clears preedit
             ime.stage_commit(Some("世界".to_string()));
             let (_, commit) = ime.apply_done();
             assert_eq!(commit, Some("世界".to_string()));
@@ -688,9 +686,9 @@ mod tests {
 
         #[test]
         fn test_calculate_cursor_rect_with_padding() {
-            let mut grid = Grid::new(80, 24, 0);
-            grid.cursor.row = 5;
-            grid.cursor.col = 10;
+            let mut term = Terminal::new(80, 24, 0);
+            // CUP 1-based row 6, col 11 -> 0-based (5, 10)
+            term.process_bytes(b"\x1b[6;11H");
 
             let metrics = CellMetrics {
                 cell_width: 10,
@@ -698,22 +696,18 @@ mod tests {
                 ascent: 15,
             };
 
-            // Without padding
-            let (x, y, w, h) = calculate_cursor_rect(&grid, metrics, [0, 0]);
+            let (x, y, w, h) = calculate_cursor_rect(&term, metrics, [0, 0]);
             assert_eq!((x, y, w, h), (100, 100, 10, 20));
 
-            // With padding [15, 25]
-            let (x, y, w, h) = calculate_cursor_rect(&grid, metrics, [15, 25]);
+            let (x, y, w, h) = calculate_cursor_rect(&term, metrics, [15, 25]);
             assert_eq!((x, y, w, h), (115, 125, 10, 20));
         }
 
         #[test]
         fn test_calculate_cursor_rect_wide_char_and_spacer() {
-            let mut grid = Grid::new(80, 24, 0);
-            grid.cursor.row = 2;
-            grid.cursor.col = 4;
-            grid.lines[2].cells[4].flags = CellFlags::WIDE_CHAR;
-            grid.lines[2].cells[5].flags = CellFlags::WIDE_CHAR_SPACER;
+            let mut term = Terminal::new(80, 24, 0);
+            // Put wide char '中' at row 2, col 4 (1-based 3;5) then move cursor back onto it.
+            term.process_bytes("\x1b[3;5H中\x1b[3;5H".as_bytes());
 
             let metrics = CellMetrics {
                 cell_width: 9,
@@ -721,27 +715,19 @@ mod tests {
                 ascent: 14,
             };
 
-            // Directly on leading wide char
-            let (x, y, w, h) = calculate_cursor_rect(&grid, metrics, [5, 5]);
-            assert_eq!(x, 5 + 4 * 9);
-            assert_eq!(y, 5 + 2 * 18);
-            assert_eq!(w, 18);
-            assert_eq!(h, 18);
+            let (x, y, w, h) = calculate_cursor_rect(&term, metrics, [5, 5]);
+            assert_eq!((x, y, w, h), (5 + 4 * 9, 5 + 2 * 18, 18, 18));
 
-            // Cursor positioned on the spacer cell (index 5) must anchor back to index 4
-            grid.cursor.col = 5;
-            let (sx, sy, sw, sh) = calculate_cursor_rect(&grid, metrics, [5, 5]);
-            assert_eq!(sx, 5 + 4 * 9);
-            assert_eq!(sy, 5 + 2 * 18);
-            assert_eq!(sw, 18);
-            assert_eq!(sh, 18);
+            // Cursor on the wide spacer cell (col 5 -> 1-based 3;6) must anchor back to col 4.
+            term.process_bytes(b"\x1b[3;6H");
+            let (sx, sy, sw, sh) = calculate_cursor_rect(&term, metrics, [5, 5]);
+            assert_eq!((sx, sy, sw, sh), (5 + 4 * 9, 5 + 2 * 18, 18, 18));
         }
 
         #[test]
         fn test_calculate_cursor_rect_clamping() {
-            let mut grid = Grid::new(80, 24, 0);
-            grid.cursor.row = 999;
-            grid.cursor.col = 999;
+            let mut term = Terminal::new(80, 24, 0);
+            term.process_bytes(b"\x1b[999;999H");
 
             let metrics = CellMetrics {
                 cell_width: 10,
@@ -749,12 +735,8 @@ mod tests {
                 ascent: 15,
             };
 
-            let (x, y, w, h) = calculate_cursor_rect(&grid, metrics, [0, 0]);
-            // Should clamp to (79, 23)
-            assert_eq!(x, 79 * 10);
-            assert_eq!(y, 23 * 20);
-            assert_eq!(w, 10);
-            assert_eq!(h, 20);
+            let (x, y, w, h) = calculate_cursor_rect(&term, metrics, [0, 0]);
+            assert_eq!((x, y, w, h), (79 * 10, 23 * 20, 10, 20));
         }
     }
 
@@ -929,8 +911,8 @@ mod tests {
     }
 
     mod selection_tests {
-        use crate::grid::{Grid, Row};
         use crate::input::selection::*;
+        use crate::parser::Terminal;
 
         #[test]
         fn test_selection_normalization() {
@@ -974,29 +956,18 @@ mod tests {
 
         #[test]
         fn test_word_boundary_detection() {
-            let mut row = Row::new(20);
-            let text = "hello_world 123";
-            for (i, c) in text.chars().enumerate() {
-                row.cells[i].c = c;
-            }
+            let mut term = Terminal::new(20, 1, 0);
+            term.process_bytes(b"hello_world 123");
+            let (cells, _) = term.viewport_row_cells(0).expect("row 0");
 
-            // Inside "hello_world"
-            assert_eq!(find_word_boundaries(&row, 4), (0, 10));
-            // Inside "123"
-            assert_eq!(find_word_boundaries(&row, 13), (12, 14));
+            assert_eq!(find_word_boundaries(&cells, 4), (0, 10));
+            assert_eq!(find_word_boundaries(&cells, 13), (12, 14));
         }
 
         #[test]
         fn test_selection_text_extraction() {
-            let mut grid = Grid::new(20, 3, 10);
-            // Write line 0
-            for (i, c) in "echo hello".chars().enumerate() {
-                grid.lines[0].cells[i].c = c;
-            }
-            // Write line 1
-            for (i, c) in "world".chars().enumerate() {
-                grid.lines[1].cells[i].c = c;
-            }
+            let mut term = Terminal::new(20, 3, 10);
+            term.process_bytes(b"echo hello\r\nworld");
 
             let sel = Selection::new(
                 SelectionPoint::new(0, 5),
@@ -1004,30 +975,20 @@ mod tests {
                 SelectionType::Simple,
             );
 
-            let text = sel.extract_text(&grid);
-            assert_eq!(text, "hello\nworld");
+            assert_eq!(sel.extract_text(&term), "hello\nworld");
         }
 
         #[test]
         fn test_selection_extracts_complete_grapheme_clusters() {
-            use crate::grid::CellFlags;
-
-            let mut grid = Grid::new(20, 1, 0);
+            let mut term = Terminal::new(20, 1, 0);
             let family = "👨\u{200d}👩\u{200d}👧\u{200d}👦";
-            for c in family.chars() {
-                grid.write_char(
-                    c,
-                    crate::color::Color::DefaultForeground,
-                    crate::color::Color::DefaultBackground,
-                    CellFlags::empty(),
-                );
-            }
+            term.process_bytes(family.as_bytes());
             let sel = Selection::new(
                 SelectionPoint::new(0, 0),
                 SelectionPoint::new(0, 1),
                 SelectionType::Simple,
             );
-            assert_eq!(sel.extract_text(&grid), family);
+            assert_eq!(sel.extract_text(&term), family);
         }
 
         #[test]
@@ -1072,11 +1033,13 @@ mod tests {
 
     mod pointer_controller_tests {
         use crate::font::CellMetrics;
-        use crate::grid::{CellFlags, Grid};
         use crate::input::Modifiers;
         use crate::input::mouse::{MouseEncoding, MouseState, MouseTracking};
-        use crate::input::pointer::{PointerContext, PointerController, x11_button_index};
+        use crate::input::pointer::{
+            PointerContext, PointerController, find_url_in_terminal, x11_button_index,
+        };
         use crate::input::selection::{SelectionPoint, SelectionType};
+        use crate::parser::Terminal;
         use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::Shape;
 
         fn test_metrics() -> CellMetrics {
@@ -1087,30 +1050,37 @@ mod tests {
             }
         }
 
+        fn make_ctx<'a>(
+            term: &'a Terminal,
+            modifiers: Modifiers,
+            mouse_mode: MouseState,
+            is_alt_screen: bool,
+        ) -> PointerContext<'a> {
+            PointerContext::new(
+                term,
+                test_metrics(),
+                1.0,
+                [0, 0],
+                modifiers,
+                mouse_mode,
+                1.0,
+                is_alt_screen,
+            )
+        }
+
         #[test]
         fn test_x11_button_index_mapping() {
-            assert_eq!(x11_button_index(0x110), Some(0)); // BTN_LEFT
-            assert_eq!(x11_button_index(0x111), Some(2)); // BTN_RIGHT
-            assert_eq!(x11_button_index(0x112), Some(1)); // BTN_MIDDLE
+            assert_eq!(x11_button_index(0x110), Some(0));
+            assert_eq!(x11_button_index(0x111), Some(2));
+            assert_eq!(x11_button_index(0x112), Some(1));
             assert_eq!(x11_button_index(0x113), None);
         }
 
         #[test]
         fn test_pointer_enter_motion_and_leave() {
             let mut controller = PointerController::new();
-            let grid = Grid::new(80, 24, 100);
-            let mouse_mode = MouseState::default();
-            let ctx = PointerContext::new(
-                &grid,
-                test_metrics(),
-                1.0,
-                [0, 0],
-                Modifiers::default(),
-                &mouse_mode,
-                1.0,
-                false,
-                None,
-            );
+            let term = Terminal::new(80, 24, 100);
+            let ctx = make_ctx(&term, Modifiers::default(), MouseState::default(), false);
 
             let outcome = controller.handle_enter(25.0, 45.0, 1, &ctx);
             assert!(controller.is_in_surface());
@@ -1119,7 +1089,7 @@ mod tests {
 
             let motion_outcome = controller.handle_motion(55.0, 65.0, &ctx);
             assert_eq!(controller.mouse_pos(), [55.0, 65.0]);
-            assert_eq!(motion_outcome.cursor_shape, None); // Unchanged
+            assert_eq!(motion_outcome.cursor_shape, None);
 
             let leave_outcome = controller.handle_leave();
             assert!(!controller.is_in_surface());
@@ -1129,36 +1099,22 @@ mod tests {
         #[test]
         fn test_pointer_single_click_and_drag_selection() {
             let mut controller = PointerController::new();
-            let grid = Grid::new(80, 24, 100);
-            let mouse_mode = MouseState::default();
-            let ctx = PointerContext::new(
-                &grid,
-                test_metrics(),
-                1.0,
-                [0, 0],
-                Modifiers::default(),
-                &mouse_mode,
-                1.0,
-                false,
-                None,
-            );
+            let term = Terminal::new(80, 24, 100);
+            let ctx = make_ctx(&term, Modifiers::default(), MouseState::default(), false);
 
             controller.handle_enter(25.0, 45.0, 1, &ctx);
 
-            // Click at col 2, row 2 (x = 25.0, y = 45.0 -> col 2, row 2)
             let click_outcome = controller.handle_button(0x110, true, 100, 2, &ctx);
             assert!(click_outcome.needs_redraw);
             assert!(controller.is_pressed());
             assert_eq!(controller.selection().start, SelectionPoint::new(2, 2));
             assert_eq!(controller.selection().end, SelectionPoint::new(2, 2));
 
-            // Drag to col 5, row 4 (x = 55.0, y = 85.0 -> col 5, row 4)
             let drag_outcome = controller.handle_motion(55.0, 85.0, &ctx);
             assert!(drag_outcome.needs_redraw);
             assert_eq!(controller.selection().start, SelectionPoint::new(2, 2));
             assert_eq!(controller.selection().end, SelectionPoint::new(4, 5));
 
-            // Release button
             let release_outcome = controller.handle_button(0x110, false, 200, 3, &ctx);
             assert!(release_outcome.needs_redraw);
             assert!(!controller.is_pressed());
@@ -1168,40 +1124,22 @@ mod tests {
         #[test]
         fn test_pointer_multi_click_word_and_line_selection() {
             let mut controller = PointerController::new();
-            let mut grid = Grid::new(80, 24, 100);
-            // Write "hello world" on line 0
-            for (i, c) in "hello world".chars().enumerate() {
-                grid.lines[0].cells[i].c = c;
-            }
+            let mut term = Terminal::new(80, 24, 100);
+            term.process_bytes(b"hello world");
+            let ctx = make_ctx(&term, Modifiers::default(), MouseState::default(), false);
 
-            let mouse_mode = MouseState::default();
-            let ctx = PointerContext::new(
-                &grid,
-                test_metrics(),
-                1.0,
-                [0, 0],
-                Modifiers::default(),
-                &mouse_mode,
-                1.0,
-                false,
-                None,
-            );
+            controller.handle_enter(75.0, 5.0, 1, &ctx);
 
-            controller.handle_enter(75.0, 5.0, 1, &ctx); // col 7 ('o' in world), row 0
-
-            // Click 1: Simple
             controller.handle_button(0x110, true, 100, 1, &ctx);
             assert_eq!(controller.selection().kind, SelectionType::Simple);
             controller.handle_button(0x110, false, 150, 2, &ctx);
 
-            // Click 2 (within 350ms): Word selection on "world" [col 6..=10]
             controller.handle_button(0x110, true, 200, 3, &ctx);
             assert_eq!(controller.selection().kind, SelectionType::Word);
             assert_eq!(controller.selection().start, SelectionPoint::new(0, 6));
             assert_eq!(controller.selection().end, SelectionPoint::new(0, 10));
             controller.handle_button(0x110, false, 250, 4, &ctx);
 
-            // Click 3 (within 350ms): Line selection [col 0..=79]
             controller.handle_button(0x110, true, 300, 5, &ctx);
             assert_eq!(controller.selection().kind, SelectionType::Line);
             assert_eq!(controller.selection().start, SelectionPoint::new(0, 0));
@@ -1211,79 +1149,44 @@ mod tests {
         #[test]
         fn test_pointer_mouse_tracking_and_shift_override() {
             let mut controller = PointerController::new();
-            let grid = Grid::new(80, 24, 100);
+            let term = Terminal::new(80, 24, 100);
             let mouse_mode = MouseState {
                 tracking: MouseTracking::Drag,
                 encoding: MouseEncoding::Sgr,
                 ..Default::default()
             };
-
-            let ctx = PointerContext::new(
-                &grid,
-                test_metrics(),
-                1.0,
-                [0, 0],
-                Modifiers::default(),
-                &mouse_mode,
-                1.0,
-                false,
-                None,
-            );
+            let ctx = make_ctx(&term, Modifiers::default(), mouse_mode, false);
 
             controller.handle_enter(25.0, 45.0, 1, &ctx);
 
-            // Press BTN_LEFT at col 2, row 2 -> 1-based is (3, 3)
             let press = controller.handle_button(0x110, true, 100, 2, &ctx);
             assert_eq!(press.pty_write, Some(b"\x1b[<0;3;3M".to_vec()));
 
-            // Drag motion -> code 32 (button 0 + motion)
-            let motion = controller.handle_motion(35.0, 65.0, &ctx); // col 3, row 3 -> 1-based (4, 4)
+            let motion = controller.handle_motion(35.0, 65.0, &ctx);
             assert_eq!(motion.pty_write, Some(b"\x1b[<32;4;4M".to_vec()));
 
-            // Release BTN_LEFT
             let release = controller.handle_button(0x110, false, 200, 3, &ctx);
             assert_eq!(release.pty_write, Some(b"\x1b[<0;4;4m".to_vec()));
 
-            // Now test Shift override: hands the event back to local selection
-            let shift_mod = Modifiers {
-                shift: true,
-                ..Default::default()
-            };
-            let shift_ctx = PointerContext::new(
-                &grid,
-                test_metrics(),
-                1.0,
-                [0, 0],
-                shift_mod,
-                &mouse_mode,
-                1.0,
+            let shift_ctx = make_ctx(
+                &term,
+                Modifiers {
+                    shift: true,
+                    ..Default::default()
+                },
+                mouse_mode,
                 false,
-                None,
             );
-
             let shift_press = controller.handle_button(0x110, true, 300, 4, &shift_ctx);
             assert_eq!(shift_press.pty_write, None);
-            assert!(controller.is_pressed()); // Local selection initiated!
+            assert!(controller.is_pressed());
         }
 
         #[test]
         fn test_pointer_axis_scrolling() {
             let mut controller = PointerController::new();
-            let grid = Grid::new(80, 24, 100);
-            let mouse_mode = MouseState::default();
-
-            // 1. Regular scrollback mode
-            let ctx = PointerContext::new(
-                &grid,
-                test_metrics(),
-                1.0,
-                [0, 0],
-                Modifiers::default(),
-                &mouse_mode,
-                1.0,
-                false,
-                None,
-            );
+            let term = Terminal::new(80, 24, 100);
+            let ctx = make_ctx(&term, Modifiers::default(), MouseState::default(), false);
 
             let axis_up = controller.handle_axis(-15.0, &ctx);
             assert_eq!(axis_up.scroll_lines, Some(-1));
@@ -1293,220 +1196,130 @@ mod tests {
             assert_eq!(axis_down.scroll_lines, Some(2));
             assert!(axis_down.needs_redraw);
 
-            // Clamped to 100 lines on large inputs
-            let massive_down = controller.handle_axis(3000.0, &ctx);
-            assert_eq!(massive_down.scroll_lines, Some(100));
-
-            let massive_up = controller.handle_axis(-3000.0, &ctx);
-            assert_eq!(massive_up.scroll_lines, Some(-100));
-
-            // 2. Alt screen mode: sends VT arrow escapes
-            let alt_ctx = PointerContext::new(
-                &grid,
-                test_metrics(),
-                1.0,
-                [0, 0],
-                Modifiers::default(),
-                &mouse_mode,
-                1.0,
-                true,
-                None,
+            assert_eq!(controller.handle_axis(3000.0, &ctx).scroll_lines, Some(100));
+            assert_eq!(
+                controller.handle_axis(-3000.0, &ctx).scroll_lines,
+                Some(-100)
             );
 
-            let alt_up = controller.handle_axis(-15.0, &alt_ctx);
-            assert_eq!(alt_up.pty_write, Some(b"\x1b[A".to_vec()));
-
-            let alt_down = controller.handle_axis(15.0, &alt_ctx);
-            assert_eq!(alt_down.pty_write, Some(b"\x1b[B".to_vec()));
+            let alt_ctx = make_ctx(&term, Modifiers::default(), MouseState::default(), true);
+            assert_eq!(
+                controller.handle_axis(-15.0, &alt_ctx).pty_write,
+                Some(b"\x1b[A".to_vec())
+            );
+            assert_eq!(
+                controller.handle_axis(15.0, &alt_ctx).pty_write,
+                Some(b"\x1b[B".to_vec())
+            );
         }
 
         #[test]
         fn test_pointer_hyperlink_hover_and_ctrl_click() {
             let mut controller = PointerController::new();
-            let mut grid = Grid::new(80, 24, 100);
-            for (i, c) in "visit https://ftty.org today".chars().enumerate() {
-                grid.lines[0].cells[i].c = c;
-                grid.lines[0].cells[i].flags = CellFlags::empty();
-            }
+            let mut term = Terminal::new(80, 24, 100);
+            term.process_bytes(b"visit https://ftty.org today");
 
-            let mouse_mode = MouseState::default();
-            let ctrl_mod = Modifiers {
-                ctrl: true,
-                ..Default::default()
-            };
-
-            let ctx = PointerContext::new(
-                &grid,
-                test_metrics(),
-                1.0,
-                [0, 0],
-                ctrl_mod,
-                &mouse_mode,
-                1.0,
+            let ctx = make_ctx(
+                &term,
+                Modifiers {
+                    ctrl: true,
+                    ..Default::default()
+                },
+                MouseState::default(),
                 false,
-                None,
             );
 
-            // Move over col 10 ("https://ftty.org" starts at 6)
             controller.handle_enter(105.0, 5.0, 1, &ctx);
             assert_eq!(controller.expected_cursor_shape(&ctx), Shape::Pointer);
             assert!(controller.hovered_span().is_some());
 
-            // Ctrl + Click opens the URL
             let click = controller.handle_button(0x110, true, 100, 2, &ctx);
             assert_eq!(click.open_url, Some("https://ftty.org".to_string()));
 
-            // Middle click triggers primary paste
             let middle = controller.handle_button(0x112, true, 200, 3, &ctx);
             assert!(middle.paste_primary);
         }
 
         #[test]
         fn test_find_url_rfc3986_cjk_boundary_and_punctuation() {
-            use crate::input::pointer::find_url_in_grid;
-
-            // 1. URL immediately followed by CJK text with no whitespace
-            let text1 = "打开https://github.com/xifan2333/ftty这是项目仓库";
-            let mut grid1 = Grid::new(60, 1, 0);
-            for (i, c) in text1.chars().enumerate() {
-                grid1.lines[0].cells[i].c = c;
-            }
-            // Clicking on "https://..." (col 10) extracts ONLY the ASCII URL
-            let hit1 = find_url_in_grid(&grid1, 0, 0, 10);
-            assert!(hit1.is_some());
-            let (min_col1, max_col1, url1) = hit1.unwrap();
+            let mut term1 = Terminal::new(60, 1, 0);
+            term1.process_bytes("打开https://github.com/xifan2333/ftty这是项目仓库".as_bytes());
+            // "打开" occupies cols 0..=3 (2 wide chars), URL occupies cols 4..=36.
+            let (min_col1, max_col1, url1) =
+                find_url_in_terminal(&term1, 0, 0, 10).expect("hit url");
             assert_eq!(url1, "https://github.com/xifan2333/ftty");
-            assert_eq!(min_col1, 2);
-            assert_eq!(max_col1, 34);
+            assert_eq!(min_col1, 4);
+            assert_eq!(max_col1, 36);
+            assert_eq!(find_url_in_terminal(&term1, 0, 0, 37), None);
 
-            // Clicking on the trailing CJK text "这" (col 35) must NOT hit the URL
-            assert_eq!(find_url_in_grid(&grid1, 0, 0, 35), None);
-
-            // 2. URL followed by full-width punctuation (，and 。)
-            let text2 = "请访问https://example.com/api，了解更多。";
-            let mut grid2 = Grid::new(60, 1, 0);
-            for (i, c) in text2.chars().enumerate() {
-                grid2.lines[0].cells[i].c = c;
-            }
-            let hit2 = find_url_in_grid(&grid2, 0, 0, 12);
-            assert!(hit2.is_some());
-            let (min_col2, max_col2, url2) = hit2.unwrap();
+            let mut term2 = Terminal::new(60, 1, 0);
+            term2.process_bytes("请访问https://example.com/api，了解更多。".as_bytes());
+            // "请访问" occupies cols 0..=5 (3 wide chars), URL occupies cols 6..=28.
+            let (min_col2, max_col2, url2) =
+                find_url_in_terminal(&term2, 0, 0, 12).expect("hit url");
             assert_eq!(url2, "https://example.com/api");
-            assert_eq!(min_col2, 3);
-            assert_eq!(max_col2, 25);
-
-            // Full-width comma (col 26) must not be part of the URL
-            assert_eq!(find_url_in_grid(&grid2, 0, 0, 26), None);
+            assert_eq!(min_col2, 6);
+            assert_eq!(max_col2, 28);
+            assert_eq!(find_url_in_terminal(&term2, 0, 0, 29), None);
         }
 
         #[test]
         fn test_find_url_deeplink_schemes() {
-            use crate::input::pointer::find_url_in_grid;
-
             let test_cases = [
-                (
-                    "vscode://file/home/user/project/main.rs:10:5",
-                    "vscode://file/home/user/project/main.rs:10:5",
-                ),
-                (
-                    "cursor://file/home/user/main.rs",
-                    "cursor://file/home/user/main.rs",
-                ),
-                (
-                    "idea://open?file=test.rs&line=42",
-                    "idea://open?file=test.rs&line=42",
-                ),
-                (
-                    "obsidian://open?vault=work&file=index",
-                    "obsidian://open?vault=work&file=index",
-                ),
-                (
-                    "git://github.com/xifan2333/ftty.git",
-                    "git://github.com/xifan2333/ftty.git",
-                ),
-                ("docker://container/a1b2c3d4", "docker://container/a1b2c3d4"),
+                "vscode://file/home/user/project/main.rs:10:5",
+                "cursor://file/home/user/main.rs",
+                "idea://open?file=test.rs&line=42",
+                "obsidian://open?vault=work&file=index",
+                "git://github.com/xifan2333/ftty.git",
+                "docker://container/a1b2c3d4",
             ];
-
-            for (raw, expected) in test_cases {
-                let mut grid = Grid::new(80, 1, 0);
-                for (i, c) in raw.chars().enumerate() {
-                    grid.lines[0].cells[i].c = c;
-                }
-                let hit = find_url_in_grid(&grid, 0, 0, 2);
-                assert!(hit.is_some(), "failed to extract scheme from {raw}");
-                let (_, _, url) = hit.unwrap();
+            for expected in test_cases {
+                let mut term = Terminal::new(80, 1, 0);
+                term.process_bytes(expected.as_bytes());
+                let (_, _, url) = find_url_in_terminal(&term, 0, 0, 2).expect("hit deeplink");
                 assert_eq!(url, expected);
             }
         }
 
         #[test]
         fn test_find_url_balanced_delimiters_and_trailing_punctuation() {
-            use crate::input::pointer::find_url_in_grid;
-
-            // Wikipedia URL with internal parentheses: preserve closing paren
-            let wiki = "See https://en.wikipedia.org/wiki/Rust_(programming_language) for info";
-            let mut grid_wiki = Grid::new(80, 1, 0);
-            for (i, c) in wiki.chars().enumerate() {
-                grid_wiki.lines[0].cells[i].c = c;
+            let cases = [
+                (
+                    "See https://en.wikipedia.org/wiki/Rust_(programming_language) for info",
+                    10,
+                    "https://en.wikipedia.org/wiki/Rust_(programming_language)",
+                ),
+                (
+                    "Documentation at (https://example.com/docs).",
+                    20,
+                    "https://example.com/docs",
+                ),
+                ("[https://example.com/repo]", 5, "https://example.com/repo"),
+                (
+                    "Call (https://example.com/api,) now",
+                    10,
+                    "https://example.com/api",
+                ),
+            ];
+            for (line, col, expected) in cases {
+                let mut term = Terminal::new(80, 1, 0);
+                term.process_bytes(line.as_bytes());
+                let (_, _, url) = find_url_in_terminal(&term, 0, 0, col).expect("hit url");
+                assert_eq!(url, expected);
             }
-            let hit_wiki = find_url_in_grid(&grid_wiki, 0, 0, 10).unwrap();
-            assert_eq!(
-                hit_wiki.2,
-                "https://en.wikipedia.org/wiki/Rust_(programming_language)"
-            );
-
-            // Outer parentheses: strip unbalanced outer closing paren
-            let paren = "Documentation at (https://example.com/docs).";
-            let mut grid_paren = Grid::new(80, 1, 0);
-            for (i, c) in paren.chars().enumerate() {
-                grid_paren.lines[0].cells[i].c = c;
-            }
-            let hit_paren = find_url_in_grid(&grid_paren, 0, 0, 20).unwrap();
-            assert_eq!(hit_paren.2, "https://example.com/docs");
-
-            // Outer brackets: markdown style
-            let bracket = "[https://example.com/repo]";
-            let mut grid_bracket = Grid::new(80, 1, 0);
-            for (i, c) in bracket.chars().enumerate() {
-                grid_bracket.lines[0].cells[i].c = c;
-            }
-            let hit_bracket = find_url_in_grid(&grid_bracket, 0, 0, 5).unwrap();
-            assert_eq!(hit_bracket.2, "https://example.com/repo");
-
-            // Compound trailing punctuation: comma inside paren `https://example.com/api,)`
-            let compound = "Call (https://example.com/api,) now";
-            let mut grid_compound = Grid::new(80, 1, 0);
-            for (i, c) in compound.chars().enumerate() {
-                grid_compound.lines[0].cells[i].c = c;
-            }
-            let hit_compound = find_url_in_grid(&grid_compound, 0, 0, 10).unwrap();
-            assert_eq!(hit_compound.2, "https://example.com/api");
         }
 
         #[test]
         fn test_find_url_invalid_or_bare_schemes() {
-            use crate::input::pointer::find_url_in_grid;
-
-            // Bare scheme with no host
-            let mut grid1 = Grid::new(40, 1, 0);
-            for (i, c) in "just http:// in text".chars().enumerate() {
-                grid1.lines[0].cells[i].c = c;
+            for (line, col) in [
+                ("just http:// in text", 7),
+                ("123://example.com", 2),
+                ("std::io::Result", 4),
+            ] {
+                let mut term = Terminal::new(40, 1, 0);
+                term.process_bytes(line.as_bytes());
+                assert_eq!(find_url_in_terminal(&term, 0, 0, col), None);
             }
-            assert_eq!(find_url_in_grid(&grid1, 0, 0, 7), None);
-
-            // Numeric starting scheme (RFC 3986 requires ALPHA start)
-            let mut grid2 = Grid::new(40, 1, 0);
-            for (i, c) in "123://example.com".chars().enumerate() {
-                grid2.lines[0].cells[i].c = c;
-            }
-            assert_eq!(find_url_in_grid(&grid2, 0, 0, 2), None);
-
-            // Double colon in Rust/C++ code
-            let mut grid3 = Grid::new(40, 1, 0);
-            for (i, c) in "std::io::Result".chars().enumerate() {
-                grid3.lines[0].cells[i].c = c;
-            }
-            assert_eq!(find_url_in_grid(&grid3, 0, 0, 4), None);
         }
     }
 }
