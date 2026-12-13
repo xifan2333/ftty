@@ -25,6 +25,8 @@ mod alloc;
 mod pty;
 #[allow(unsafe_code)]
 mod render;
+#[allow(unsafe_code)]
+mod vt;
 mod wayland;
 mod width;
 
