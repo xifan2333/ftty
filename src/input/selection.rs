@@ -71,16 +71,6 @@ impl Selection {
         self.start == self.end && self.kind == SelectionType::Simple
     }
 
-    /// Returns `true` if `line` intersects this selection.
-    #[must_use]
-    pub fn spans_line(&self, line: usize) -> bool {
-        if self.is_empty() {
-            return false;
-        }
-        let (start, end) = self.normalized();
-        line >= start.line && line <= end.line
-    }
-
     /// Returns the inclusive `(start_col, end_col)` span on `line`, if intersected.
     #[must_use]
     pub fn line_span(&self, line: usize, cols: usize) -> Option<(usize, usize)> {

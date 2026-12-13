@@ -197,12 +197,6 @@ impl FontManager {
         self.metrics.ascent = (self.raw_ascent + extra / 2).max(0);
     }
 
-    /// Returns the regular `fcft` font handle.
-    #[must_use]
-    pub fn regular_font(&self) -> &FcftFont {
-        &self.regular
-    }
-
     /// Invokes `f` with the `fcft` font chain matching `flags` (Regular, Bold, Italic, BoldItalic),
     /// lazily instantiating styled variants on first use and falling back to Regular if unavailable.
     pub fn with_style_font<R>(&self, flags: CellFlags, f: impl FnOnce(&FcftFont) -> R) -> R {

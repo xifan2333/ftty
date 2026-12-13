@@ -356,11 +356,6 @@ impl KeybindingsConfig {
 
         map
     }
-
-    #[must_use]
-    pub fn resolve_bindings(&self) -> Vec<((Modifiers, xkb::Keysym), KeyAction)> {
-        self.resolve_bindings_map().into_iter().collect()
-    }
 }
 
 /// Maps a resolved action onto every combo in a known-action user binding.
@@ -488,20 +483,6 @@ impl Config {
         }
 
         merge_keybindings(&mut self.keybindings, other.keybindings);
-    }
-
-    #[must_use]
-    pub fn font_family(&self) -> &str {
-        self.font
-            .family
-            .as_ref()
-            .map(|f| match f {
-                FontFamilies::Single(s) => s.as_str(),
-                FontFamilies::Multiple(v) => {
-                    v.first().map(String::as_str).unwrap_or(DEFAULT_FONT_FAMILY)
-                }
-            })
-            .unwrap_or(DEFAULT_FONT_FAMILY)
     }
 
     #[must_use]
@@ -794,7 +775,7 @@ mod tests {
     #[test]
     fn test_default_config_values() {
         let config = Config::default();
-        assert_eq!(config.font_family(), "monospace");
+        assert_eq!(config.font_families(), vec!["monospace".to_string()]);
         assert_eq!(config.font_size(), 9.0);
         assert_eq!(config.padding(), [0, 0]);
         assert_eq!(config.cursor_shape(), CursorShape::Block);
@@ -823,7 +804,6 @@ mod tests {
     "##;
 
         let config: Config = toml::from_str(toml_str).expect("parse toml");
-        assert_eq!(config.font_family(), "JetBrains Mono");
         assert_eq!(
             config.font_families(),
             vec![
@@ -865,7 +845,6 @@ mod tests {
     size = 15.0
     "#;
         let config: Config = toml::from_str(toml_str).expect("parse toml with font chain");
-        assert_eq!(config.font_family(), "Fira Code");
         assert_eq!(
             config.font_families(),
             vec!["Fira Code", "Symbols Nerd Font", "Noto Sans CJK SC"]
@@ -897,14 +876,14 @@ mod tests {
         assert_eq!(config.scroll_multiplier(), 5.5);
         assert!(!config.auto_scroll());
 
-        let resolved = config.keybindings.resolve_bindings();
+        let resolved = config.keybindings.resolve_bindings_map();
         let pipe_u = resolved.iter().find(|((_, sym), _)| {
             *sym == xkb::Keysym::new(xkb::keysyms::KEY_u)
                 || *sym == xkb::Keysym::new(xkb::keysyms::KEY_U)
         });
         assert!(pipe_u.is_some());
         assert_eq!(
-            pipe_u.unwrap().1,
+            *pipe_u.unwrap().1,
             crate::input::KeyAction::PipeVisible(vec!["urlscan".to_string()])
         );
 
@@ -914,7 +893,7 @@ mod tests {
         });
         assert!(pipe_y.is_some());
         assert_eq!(
-            pipe_y.unwrap().1,
+            *pipe_y.unwrap().1,
             crate::input::KeyAction::PipeSelection(vec![
                 "sh".to_string(),
                 "-c".to_string(),
@@ -1019,13 +998,13 @@ mod tests {
             crate::config::ActionDef::Simple("prompt_next".to_string()),
         );
         base.merge(inc);
-        let resolved = base.keybindings.resolve_bindings();
+        let resolved = base.keybindings.resolve_bindings_map();
         let prev = resolved.iter().find(|((_, sym), _)| {
             *sym == xkb::Keysym::new(xkb::keysyms::KEY_k)
                 || *sym == xkb::Keysym::new(xkb::keysyms::KEY_K)
         });
         assert!(prev.is_some());
-        assert_eq!(prev.unwrap().1, crate::input::KeyAction::PromptPrev);
+        assert_eq!(*prev.unwrap().1, crate::input::KeyAction::PromptPrev);
     }
 
     #[test]

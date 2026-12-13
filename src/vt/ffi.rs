@@ -36,12 +36,10 @@ pub const MODE_MOUSE_ANY: GhosttyMode = ghostty_mode_new(1003, false);
 pub const MODE_FOCUS_EVENT: GhosttyMode = ghostty_mode_new(1004, false);
 pub const MODE_MOUSE_UTF8: GhosttyMode = ghostty_mode_new(1005, false);
 pub const MODE_MOUSE_SGR: GhosttyMode = ghostty_mode_new(1006, false);
-pub const MODE_MOUSE_ALT_SCROLL: GhosttyMode = ghostty_mode_new(1007, false);
 pub const MODE_MOUSE_URXVT: GhosttyMode = ghostty_mode_new(1015, false);
 pub const MODE_BRACKETED_PASTE: GhosttyMode = ghostty_mode_new(2004, false);
 pub const MODE_SYNCHRONIZED_OUTPUT: GhosttyMode = ghostty_mode_new(2026, false);
 pub const MODE_GRAPHEME_CLUSTER: GhosttyMode = ghostty_mode_new(2027, false);
-pub const MODE_IN_BAND_SIZE_REPORTS: GhosttyMode = ghostty_mode_new(2048, false);
 
 // Cursor styles (GhosttyCursorStyle)
 pub const CURSOR_STYLE_BAR: c_int = 0;
@@ -89,16 +87,12 @@ pub const TERM_DATA_ROWS: c_int = 2;
 pub const TERM_DATA_CURSOR_X: c_int = 3;
 pub const TERM_DATA_CURSOR_Y: c_int = 4;
 pub const TERM_DATA_ACTIVE_SCREEN: c_int = 6;
-pub const TERM_DATA_CURSOR_VISIBLE: c_int = 7;
 pub const TERM_DATA_KITTY_KEYBOARD_FLAGS: c_int = 8;
 pub const TERM_DATA_SCROLLBAR: c_int = 9;
-pub const TERM_DATA_MOUSE_TRACKING: c_int = 11;
 pub const TERM_DATA_TITLE: c_int = 12;
-pub const TERM_DATA_PWD: c_int = 13;
 pub const TERM_DATA_TOTAL_ROWS: c_int = 14;
 pub const TERM_DATA_SCROLLBACK_ROWS: c_int = 15;
 pub const TERM_DATA_KITTY_GRAPHICS: c_int = 30;
-pub const TERM_DATA_VIEWPORT_ACTIVE: c_int = 32;
 pub const TERM_DATA_MODE: c_int = 37;
 
 // Active screen enum (GhosttyTerminalScreen)
