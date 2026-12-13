@@ -29,7 +29,7 @@ mod vt;
 mod wayland;
 
 // Crate prelude: only names the binary or the test suite reaches for at the root.
-// Everything else is addressed through its module (`grid::Grid`, `error::FttyError`), so
+// Everything else is addressed through its module (`grid::CellFlags`, `error::FttyError`), so
 // each item keeps exactly one path. Adding a name here for convenience gives it a second
 // one; add it where it is defined instead.
 pub use alloc::trim_memory;

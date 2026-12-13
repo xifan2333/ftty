@@ -1,6 +1,6 @@
 ---
 name: ftty-dev
-description: Complete development, architecture, terminal protocol, code health check, and Issue+PR lifecycle guide for ftty. Use when developing or refactoring Rust terminal emulator code, modifying Wayland client or OpenGL rendering pipelines, adding/extending terminal escape sequences (Kitty Graphics, Kitty Keyboard, SGR mouse, OSC commands), tuning font rasterization or fallback faces, integrating Fcitx5 IME (text-input-v3), running pre-PR clean-up inspections (代码体检), or triaging automated review bot feedback. Trigger also on Chinese requests such as 开发ftty, 编写终端代码, 终端协议扩展, Wayland客户端调试, 字体回退与字形排版, 渲染器优化, 提PR, 运行质量门禁, 代码体检, 机器人审查修复.
+description: Complete development, architecture, terminal protocol, code health check, and Issue+PR lifecycle guide for ftty. Use when developing or refactoring Rust terminal emulator code, modifying Wayland client or wl_shm/pixman rendering pipelines, adding/extending terminal escape sequences (libghostty-vt, Kitty Graphics, Kitty Keyboard, SGR mouse, OSC commands), tuning fcft font rasterization or fallback faces, integrating Fcitx5 IME (text-input-v3), running pre-PR clean-up inspections (代码体检), or triaging automated review bot feedback. Trigger also on Chinese requests such as 开发ftty, 编写终端代码, 终端协议扩展, Wayland客户端调试, 字体回退与字形排版, 渲染器优化, 提PR, 运行质量门禁, 代码体检, 机器人审查修复.
 ---
 
 # ftty: Unified Developer & Engineering Guide
@@ -15,13 +15,13 @@ Verify component scope before making changes:
 
 | Target | Description | Path / Reference |
 | :--- | :--- | :--- |
-| **`ftty` (Core)** | Wayland terminal client, PTY, OpenGL renderer, VT parser | `.` / [xifan2333/ftty](https://github.com/xifan2333/ftty) |
+| **`ftty` (Core)** | Wayland terminal client, PTY, `wl_shm`/`pixman` renderer, `libghostty-vt` wrapper | `.` / [xifan2333/ftty](https://github.com/xifan2333/ftty) |
 | **`wayland-client`** (Upstream) | Native Wayland protocol client & XDG shell | [Smithay/wayland-rs](https://github.com/Smithay/wayland-rs) |
 | **`wayland-protocols`** (Upstream) | `zwp_text_input_v3` (IME), `xdg_shell`, `wl_data_device` | [wayland-protocols](https://gitlab.freedesktop.org/wayland/wayland-protocols) |
-| **`vte`** (Upstream) | DEC / ANSI terminal state machine parser | [alacritty/vte](https://github.com/alacritty/vte) |
+| **`libghostty-vt`** (Upstream) | VT/ANSI emulation core, reflow, scrollback, Kitty Graphics | [ghostty-org/ghostty](https://github.com/ghostty-org/ghostty) |
 | **`xkbcommon`** (Upstream) | XKB keyboard layouts, keysyms, compose processing | [xkbcommon-rs](https://github.com/Smithay/xkbcommon-rs) |
-| **`fontdue`** (Upstream) | High-speed TrueType/OpenType font rasterizer | [slimsag/fontdue](https://github.com/slimsag/fontdue) |
-| **`glow`** (Upstream) | Cross-platform OpenGL bindings (EGL backend) | [grovesNL/glow](https://github.com/grovesNL/glow) |
+| **`fcft`** (Upstream) | Fontconfig + FreeType + HarfBuzz glyph shaping & rasterization | [dnkl/fcft](https://codeberg.org/dnkl/fcft) |
+| **`pixman`** (Upstream) | 2D software compositing & image scaling onto `wl_shm` buffers | [freedesktop/pixman](https://gitlab.freedesktop.org/pixman/pixman) |
 | **Kitty Protocols** (Upstream) | Kitty Graphics Protocol (`\x1b_G`) & Keyboard Protocol (`CSI u`) | [Kitty Protocol Docs](https://sw.kovidgoyal.net/kitty/protocol-extensions/) |
 
 ---
@@ -32,7 +32,7 @@ Verify component scope before making changes:
    - **Do One Thing Well**: `ftty` is strictly a PTY terminal surface. No built-in tabs, no split panes, no multiplexing. Tiling belongs to the window manager (`xwm` / `xrwm`), session multiplexing belongs to `herdr` or `tmux`.
    - **Text as the Universal Interface**: Configuration is simple declarative TOML with recursive `include` support and hot-reloading (`SIGUSR1`).
 2. **Minimalist & Bloat-Free**:
-   - **No Heavy GUI Frameworks**: No GPUI, no GTK, no Qt. Direct native Wayland client (`wayland-client` / EGL / `glow`).
+   - **No Heavy GUI Frameworks**: No GPUI, no GTK, no Qt. Direct native Wayland client (`wayland-client` + `wl_shm` + `pixman` + `fcft` + `libghostty-vt`).
    - **Resource Constrained**: Stripped release binary < 3 MB, idle memory < 15 MB, cold launch < 3 ms.
    - **Cognitive Maintainability**: Keep code small and readable. Mechanism over policy.
 3. **Core Protocol First-Class Citizens**:
@@ -40,7 +40,7 @@ Verify component scope before making changes:
    - **Fcitx5 IME First-Class Citizen**: Wayland `text-input-v3` integration for precise candidate box cursor tracking and preedit text rendering.
    - **Modern Keyboard & Protocol Standard**: Native Kitty Keyboard Protocol progressive enhancement (`CSI u`), Synchronized Output (Mode 2026), OSC 8 hyperlinks, OSC 52 clipboard, and styled undercurl.
 4. **Strict Rust Safety**:
-   - `unsafe_code = "deny"` across the entire crate. The only exceptions are audited FFI boundaries (`src/render.rs` for OpenGL/EGL, `src/pty.rs` for POSIX PTY, and `src/alloc.rs` for allocator tuning).
+   - `unsafe_code = "deny"` across the entire crate. The only exceptions are audited FFI boundaries (`src/vt/`, `src/font/fcft_ffi.rs`, `src/render/` for `pixman`/`wl_shm`, `src/pty.rs` for POSIX PTY, and `src/alloc.rs` for allocator tuning).
    - Clippy denies `unwrap_used` and `expect_used` in production code (explicitly allowed in `#[cfg(test)]` modules).
    - Undocumented unsafe blocks are denied everywhere.
 

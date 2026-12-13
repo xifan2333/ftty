@@ -16,7 +16,6 @@ pub struct KeyboardHandler {
     pub keymap: Option<Keymap>,
     pub state: Option<State>,
     pub kitty_flags: u8,
-    pub kitty_stack: Vec<u8>,
     pub current_group: u32,
     pub(crate) resolved_bindings: HashMap<(Modifiers, xkb::Keysym), KeyAction>,
 }
@@ -295,7 +294,6 @@ impl KeyboardHandler {
             keymap,
             state,
             kitty_flags: 0,
-            kitty_stack: Vec::new(),
             current_group: 0,
             resolved_bindings: HashMap::new(),
         }
@@ -343,38 +341,6 @@ impl KeyboardHandler {
         self.current_group = group;
         if let Some(state) = &mut self.state {
             state.update_mask(depressed, latched, locked, 0, 0, group);
-        }
-    }
-
-    /// Sets Kitty keyboard mode flags according to mode: 1 (replace), 2 (union), 3 (difference).
-    pub fn set_kitty_mode(&mut self, flags: u8, mode: u8) {
-        let masked = flags & KittyKeyboardFlags::ALL;
-        match mode {
-            1 => self.kitty_flags = masked,
-            2 => self.kitty_flags |= masked,
-            3 => self.kitty_flags &= !masked,
-            _ => {}
-        }
-    }
-
-    /// Pushes current flags and sets new flags.
-    pub fn push_kitty_flags(&mut self, flags: u8) {
-        if self.kitty_stack.len() >= 64 {
-            self.kitty_stack.remove(0);
-        }
-        self.kitty_stack.push(self.kitty_flags);
-        self.kitty_flags = flags & KittyKeyboardFlags::ALL;
-    }
-
-    /// Pops `count` frames from the kitty keyboard stack.
-    pub fn pop_kitty_flags(&mut self, count: usize) {
-        let n = count.max(1);
-        for _ in 0..n {
-            if let Some(f) = self.kitty_stack.pop() {
-                self.kitty_flags = f;
-            } else {
-                self.kitty_flags = 0;
-            }
         }
     }
 

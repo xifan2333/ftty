@@ -30,31 +30,30 @@ use ffi::{
     KITTY_IMAGE_FORMAT_GRAY, KITTY_IMAGE_FORMAT_GRAY_ALPHA, KITTY_IMAGE_FORMAT_RGB,
     KITTY_IMAGE_FORMAT_RGBA, KITTY_IMG_DATA_FORMAT, KITTY_IMG_DATA_GENERATION,
     KITTY_IMG_DATA_HEIGHT, KITTY_IMG_DATA_PIXELS, KITTY_IMG_DATA_WIDTH, MODE_BRACKETED_PASTE,
-    MODE_CURSOR_KEYS, MODE_FOCUS_EVENT, MODE_GRAPHEME_CLUSTER, MODE_IN_BAND_SIZE_REPORTS,
-    MODE_MOUSE_ALT_SCROLL, MODE_MOUSE_ANY, MODE_MOUSE_BUTTON, MODE_MOUSE_NORMAL, MODE_MOUSE_SGR,
-    MODE_MOUSE_URXVT, MODE_MOUSE_UTF8, MODE_MOUSE_X10, MODE_SYNCHRONIZED_OUTPUT, POINT_SCREEN,
-    POINT_VIEWPORT, ROW_DATA_WRAP, RS_CELL_DATA_BG_COLOR, RS_CELL_DATA_FG_COLOR,
-    RS_CELL_DATA_GRAPHEMES_BUF, RS_CELL_DATA_RAW, RS_CELL_DATA_STYLE, RS_DATA_COLORS, RS_DATA_COLS,
-    RS_DATA_CURSOR, RS_DATA_IMAGE_ITERATOR, RS_DATA_ROW_ITERATOR, RS_DATA_ROWS,
-    RS_IMG_DATA_CELL_OFFSET_X, RS_IMG_DATA_CELL_OFFSET_Y, RS_IMG_DATA_IMAGE_GENERATION,
-    RS_IMG_DATA_IMAGE_ID, RS_IMG_DATA_LAYER, RS_IMG_DATA_PIXEL_HEIGHT, RS_IMG_DATA_PIXEL_WIDTH,
-    RS_IMG_DATA_SOURCE_HEIGHT, RS_IMG_DATA_SOURCE_WIDTH, RS_IMG_DATA_SOURCE_X,
-    RS_IMG_DATA_SOURCE_Y, RS_IMG_DATA_VIEWPORT_COL, RS_IMG_DATA_VIEWPORT_ROW, RS_IMG_DATA_Z,
-    RS_ROW_DATA_CELLS, RS_ROW_DATA_RAW, SCREEN_ALTERNATE, SCROLL_BOTTOM, SCROLL_DELTA,
-    SCROLL_DELTA_PROMPT, SCROLL_TOP, SGR_UNDERLINE_CURLY, SGR_UNDERLINE_DASHED,
-    SGR_UNDERLINE_DOTTED, SGR_UNDERLINE_DOUBLE, SGR_UNDERLINE_NONE, STYLE_COLOR_PALETTE,
-    STYLE_COLOR_RGB, STYLE_FLAG_BOLD, STYLE_FLAG_FAINT, STYLE_FLAG_INVERSE, STYLE_FLAG_INVISIBLE,
-    STYLE_FLAG_ITALIC, STYLE_FLAG_STRIKETHROUGH, STYLE_UNDERLINE_MASK, STYLE_UNDERLINE_SHIFT,
-    SYS_OPT_DECODE_PNG, TERM_DATA_ACTIVE_SCREEN, TERM_DATA_COLS, TERM_DATA_CURSOR_VISIBLE,
+    MODE_CURSOR_KEYS, MODE_FOCUS_EVENT, MODE_GRAPHEME_CLUSTER, MODE_MOUSE_ANY, MODE_MOUSE_BUTTON,
+    MODE_MOUSE_NORMAL, MODE_MOUSE_SGR, MODE_MOUSE_URXVT, MODE_MOUSE_UTF8, MODE_MOUSE_X10,
+    MODE_SYNCHRONIZED_OUTPUT, POINT_SCREEN, POINT_VIEWPORT, ROW_DATA_WRAP, RS_CELL_DATA_BG_COLOR,
+    RS_CELL_DATA_FG_COLOR, RS_CELL_DATA_GRAPHEMES_BUF, RS_CELL_DATA_RAW, RS_CELL_DATA_STYLE,
+    RS_DATA_COLORS, RS_DATA_COLS, RS_DATA_CURSOR, RS_DATA_IMAGE_ITERATOR, RS_DATA_ROW_ITERATOR,
+    RS_DATA_ROWS, RS_IMG_DATA_CELL_OFFSET_X, RS_IMG_DATA_CELL_OFFSET_Y,
+    RS_IMG_DATA_IMAGE_GENERATION, RS_IMG_DATA_IMAGE_ID, RS_IMG_DATA_LAYER,
+    RS_IMG_DATA_PIXEL_HEIGHT, RS_IMG_DATA_PIXEL_WIDTH, RS_IMG_DATA_SOURCE_HEIGHT,
+    RS_IMG_DATA_SOURCE_WIDTH, RS_IMG_DATA_SOURCE_X, RS_IMG_DATA_SOURCE_Y, RS_IMG_DATA_VIEWPORT_COL,
+    RS_IMG_DATA_VIEWPORT_ROW, RS_IMG_DATA_Z, RS_ROW_DATA_CELLS, RS_ROW_DATA_RAW, SCREEN_ALTERNATE,
+    SCROLL_BOTTOM, SCROLL_DELTA, SCROLL_DELTA_PROMPT, SCROLL_TOP, SGR_UNDERLINE_CURLY,
+    SGR_UNDERLINE_DASHED, SGR_UNDERLINE_DOTTED, SGR_UNDERLINE_DOUBLE, SGR_UNDERLINE_NONE,
+    STYLE_COLOR_PALETTE, STYLE_COLOR_RGB, STYLE_FLAG_BOLD, STYLE_FLAG_FAINT, STYLE_FLAG_INVERSE,
+    STYLE_FLAG_INVISIBLE, STYLE_FLAG_ITALIC, STYLE_FLAG_STRIKETHROUGH, STYLE_UNDERLINE_MASK,
+    STYLE_UNDERLINE_SHIFT, SYS_OPT_DECODE_PNG, TERM_DATA_ACTIVE_SCREEN, TERM_DATA_COLS,
     TERM_DATA_CURSOR_X, TERM_DATA_CURSOR_Y, TERM_DATA_KITTY_GRAPHICS,
-    TERM_DATA_KITTY_KEYBOARD_FLAGS, TERM_DATA_MODE, TERM_DATA_MOUSE_TRACKING, TERM_DATA_PWD,
-    TERM_DATA_ROWS, TERM_DATA_SCROLLBACK_ROWS, TERM_DATA_SCROLLBAR, TERM_DATA_TITLE,
-    TERM_DATA_TOTAL_ROWS, TERM_DATA_VIEWPORT_ACTIVE, TERM_OPT_BELL, TERM_OPT_CLIPBOARD_WRITE,
-    TERM_OPT_COLOR_BACKGROUND, TERM_OPT_COLOR_CURSOR, TERM_OPT_COLOR_FOREGROUND,
-    TERM_OPT_COLOR_PALETTE, TERM_OPT_DEFAULT_CURSOR_STYLE, TERM_OPT_KITTY_IMAGE_MEDIUM_FILE,
-    TERM_OPT_KITTY_IMAGE_MEDIUM_SHARED_MEM, TERM_OPT_KITTY_IMAGE_MEDIUM_TEMP_FILE,
-    TERM_OPT_KITTY_IMAGE_STORAGE_LIMIT, TERM_OPT_MODE, TERM_OPT_MODE_DEFAULT, TERM_OPT_RENDER_HOLD,
-    TERM_OPT_SCROLLBACK_MAX_LINES, TERM_OPT_TITLE_CHANGED, TERM_OPT_USERDATA, TERM_OPT_WRITE_PTY,
+    TERM_DATA_KITTY_KEYBOARD_FLAGS, TERM_DATA_MODE, TERM_DATA_ROWS, TERM_DATA_SCROLLBACK_ROWS,
+    TERM_DATA_SCROLLBAR, TERM_DATA_TITLE, TERM_DATA_TOTAL_ROWS, TERM_OPT_BELL,
+    TERM_OPT_CLIPBOARD_WRITE, TERM_OPT_COLOR_BACKGROUND, TERM_OPT_COLOR_CURSOR,
+    TERM_OPT_COLOR_FOREGROUND, TERM_OPT_COLOR_PALETTE, TERM_OPT_DEFAULT_CURSOR_STYLE,
+    TERM_OPT_KITTY_IMAGE_MEDIUM_FILE, TERM_OPT_KITTY_IMAGE_MEDIUM_SHARED_MEM,
+    TERM_OPT_KITTY_IMAGE_MEDIUM_TEMP_FILE, TERM_OPT_KITTY_IMAGE_STORAGE_LIMIT, TERM_OPT_MODE,
+    TERM_OPT_MODE_DEFAULT, TERM_OPT_RENDER_HOLD, TERM_OPT_SCROLLBACK_MAX_LINES,
+    TERM_OPT_TITLE_CHANGED, TERM_OPT_USERDATA, TERM_OPT_WRITE_PTY,
 };
 
 /// Default Kitty Graphics image cache budget (64 MiB).
@@ -741,20 +740,6 @@ impl VtTerminal {
     }
 
     #[must_use]
-    pub fn is_viewport_active(&self) -> bool {
-        let mut out = true;
-        // SAFETY: `out` matches `TERM_DATA_VIEWPORT_ACTIVE` (`bool*`).
-        unsafe {
-            let _ = ffi::ghostty_terminal_get(
-                self.raw,
-                TERM_DATA_VIEWPORT_ACTIVE,
-                std::ptr::from_mut(&mut out).cast(),
-            );
-        }
-        out
-    }
-
-    #[must_use]
     pub fn cursor_x(&self) -> usize {
         let mut out: u16 = 0;
         // SAFETY: `out` matches `TERM_DATA_CURSOR_X` (`uint16_t*`).
@@ -780,20 +765,6 @@ impl VtTerminal {
             );
         }
         usize::from(out)
-    }
-
-    #[must_use]
-    pub fn is_cursor_visible(&self) -> bool {
-        let mut out = true;
-        // SAFETY: `out` matches `TERM_DATA_CURSOR_VISIBLE` (`bool*`).
-        unsafe {
-            let _ = ffi::ghostty_terminal_get(
-                self.raw,
-                TERM_DATA_CURSOR_VISIBLE,
-                std::ptr::from_mut(&mut out).cast(),
-            );
-        }
-        out
     }
 
     #[must_use]
@@ -840,16 +811,6 @@ impl VtTerminal {
     }
 
     #[must_use]
-    pub fn alternate_scroll(&self) -> bool {
-        self.mode(MODE_MOUSE_ALT_SCROLL)
-    }
-
-    #[must_use]
-    pub fn in_band_resize(&self) -> bool {
-        self.mode(MODE_IN_BAND_SIZE_REPORTS)
-    }
-
-    #[must_use]
     pub fn kitty_keyboard_flags(&self) -> u8 {
         let mut flags: u8 = 0;
         // SAFETY: `flags` matches `TERM_DATA_KITTY_KEYBOARD_FLAGS` (`uint8_t*`).
@@ -861,20 +822,6 @@ impl VtTerminal {
             );
         }
         flags
-    }
-
-    #[must_use]
-    pub fn is_mouse_tracking(&self) -> bool {
-        let mut out = false;
-        // SAFETY: `out` matches `TERM_DATA_MOUSE_TRACKING` (`bool*`).
-        unsafe {
-            let _ = ffi::ghostty_terminal_get(
-                self.raw,
-                TERM_DATA_MOUSE_TRACKING,
-                std::ptr::from_mut(&mut out).cast(),
-            );
-        }
-        out
     }
 
     #[must_use]
@@ -908,11 +855,6 @@ impl VtTerminal {
     #[must_use]
     pub fn title(&self) -> String {
         self.read_string_data(TERM_DATA_TITLE)
-    }
-
-    #[must_use]
-    pub fn pwd(&self) -> String {
-        self.read_string_data(TERM_DATA_PWD)
     }
 
     fn read_string_data(&self, key: c_int) -> String {
@@ -1036,15 +978,6 @@ impl VtTerminal {
             append_text_cells_trimmed(&cells, wrapped, abs_line + 1 < total, &mut out);
         }
         out
-    }
-
-    /// Reads plain text of a single screen-space line (`0` = oldest scrollback row).
-    #[must_use]
-    pub fn screen_row_text(&self, abs_line: usize) -> Option<(String, bool)> {
-        let (cells, wrapped) = self.screen_row_cells(abs_line)?;
-        let mut out = String::with_capacity(cells.len());
-        append_text_cells_range(&cells, 0, cells.len(), &mut out);
-        Some((out, wrapped))
     }
 
     /// Looks up a Kitty Graphics image stored inside `libghostty-vt` by `image_id`.
@@ -1811,14 +1744,12 @@ mod tests {
         let mut vt = VtTerminal::new(10, 2, 100).expect("create vt");
         vt.vt_write(b"line1\r\nline2\r\nline3\r\nline4");
         assert!(vt.scrollback_rows() >= 2);
-        assert!(vt.is_viewport_active());
+        assert_eq!(vt.viewport_offset(), 0);
 
         vt.scroll_viewport_delta(-2);
-        assert!(!vt.is_viewport_active());
         assert!(vt.viewport_offset() > 0);
 
         vt.scroll_viewport_bottom();
-        assert!(vt.is_viewport_active());
         assert_eq!(vt.viewport_offset(), 0);
     }
 

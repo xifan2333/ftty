@@ -127,11 +127,6 @@ impl PointerController {
         &self.selection
     }
 
-    /// Mutable reference to the current selection.
-    pub fn selection_mut(&mut self) -> &mut Selection {
-        &mut self.selection
-    }
-
     /// Clears the current selection.
     pub fn clear_selection(&mut self) {
         self.selection = Selection::default();

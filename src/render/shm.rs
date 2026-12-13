@@ -41,7 +41,7 @@ impl ShmMapping {
     ///
     /// # Errors
     /// Returns [`RenderError::InvalidDimensions`] for zero or overflowing dimensions, or
-    /// [`RenderError::Gl`] if `memfd_create`, `ftruncate`, or `mmap` fails.
+    /// [`RenderError::Shm`] if `memfd_create`, `ftruncate`, or `mmap` fails.
     pub fn new(width: u32, height: u32) -> Result<Self, RenderError> {
         let byte_len = checked_buffer_byte_len(width, height)?;
         let non_zero_len =

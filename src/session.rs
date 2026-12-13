@@ -114,17 +114,9 @@ impl TerminalSession {
         &self.terminal
     }
 
-    pub fn terminal_mut(&mut self) -> &mut Terminal {
-        &mut self.terminal
-    }
-
     #[must_use]
     pub fn pty(&self) -> &Pty {
         &self.pty
-    }
-
-    pub fn pty_mut(&mut self) -> &mut Pty {
-        &mut self.pty
     }
 
     /// Writes user input bytes directly to the PTY master.

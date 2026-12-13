@@ -41,66 +41,9 @@ pub struct MouseModifiers {
 pub struct MouseState {
     pub tracking: MouseTracking,
     pub encoding: MouseEncoding,
-    pub utf8_mode: bool,
-    pub sgr_mode: bool,
-    pub urxvt_mode: bool,
 }
 
 impl MouseState {
-    fn update_encoding(&mut self) {
-        self.encoding = if self.sgr_mode {
-            MouseEncoding::Sgr
-        } else if self.urxvt_mode {
-            MouseEncoding::Urxvt
-        } else if self.utf8_mode {
-            MouseEncoding::Utf8
-        } else {
-            MouseEncoding::X10
-        };
-    }
-
-    /// Applies a DECSET (`enabled`) or DECRST private mode. Returns `true` when the
-    /// mode is a mouse mode owned by this state.
-    pub fn apply_private_mode(&mut self, mode: u16, enabled: bool) -> bool {
-        match mode {
-            1000 => {
-                if enabled {
-                    self.tracking = MouseTracking::Click;
-                } else if self.tracking == MouseTracking::Click {
-                    self.tracking = MouseTracking::Disabled;
-                }
-            }
-            1002 => {
-                if enabled {
-                    self.tracking = MouseTracking::Drag;
-                } else if self.tracking == MouseTracking::Drag {
-                    self.tracking = MouseTracking::Disabled;
-                }
-            }
-            1003 => {
-                if enabled {
-                    self.tracking = MouseTracking::Motion;
-                } else if self.tracking == MouseTracking::Motion {
-                    self.tracking = MouseTracking::Disabled;
-                }
-            }
-            1005 => {
-                self.utf8_mode = enabled;
-                self.update_encoding();
-            }
-            1006 => {
-                self.sgr_mode = enabled;
-                self.update_encoding();
-            }
-            1015 => {
-                self.urxvt_mode = enabled;
-                self.update_encoding();
-            }
-            _ => return false,
-        }
-        true
-    }
-
     /// Whether pointer events must be forwarded to the application.
     #[must_use]
     pub fn is_reporting(&self) -> bool {

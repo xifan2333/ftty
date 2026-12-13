@@ -1,37 +1,24 @@
-//! Domain-specific error types for terminal emulation, Wayland protocols, and rendering.
+//! Domain-specific error types for Wayland protocol handling and SHM/pixman rendering.
 
 use std::fmt;
 use std::io;
-use std::path::PathBuf;
 
-/// Top-level domain error enum encapsulating all ftty failure modes.
+/// Top-level domain error enum encapsulating ftty runtime failure modes.
 #[derive(Debug)]
 pub enum FttyError {
-    /// PTY allocation, process spawning, or terminal sizing failure.
-    Pty(PtyError),
-    /// Wayland connection, protocol dispatch, or state machine violation.
+    /// Wayland connection, protocol dispatch, or window state machine violation.
     Wayland(WaylandError),
-    /// EGL context setup, shader compilation, or OpenGL rendering failure.
+    /// Wayland SHM buffer allocation or pixman rendering failure.
     Render(RenderError),
-    /// Font discovery, parsing, or rasterization failure.
-    Font(FontError),
-    /// Configuration loading, parsing, or include hierarchy failure.
-    Config(ConfigError),
-    /// Kitty graphics protocol parsing, decoding, or shared memory failure.
-    Kitty(KittyError),
-    /// General I/O or system call failure.
+    /// General I/O, PTY, font, or configuration system call failure.
     Io(io::Error),
 }
 
 impl fmt::Display for FttyError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Pty(err) => write!(f, "PTY error: {err}"),
             Self::Wayland(err) => write!(f, "Wayland error: {err}"),
             Self::Render(err) => write!(f, "Render error: {err}"),
-            Self::Font(err) => write!(f, "Font error: {err}"),
-            Self::Config(err) => write!(f, "Config error: {err}"),
-            Self::Kitty(err) => write!(f, "Kitty protocol error: {err}"),
             Self::Io(err) => write!(f, "I/O error: {err}"),
         }
     }
@@ -40,20 +27,10 @@ impl fmt::Display for FttyError {
 impl std::error::Error for FttyError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Pty(err) => Some(err),
             Self::Wayland(err) => Some(err),
             Self::Render(err) => Some(err),
-            Self::Font(err) => Some(err),
-            Self::Config(err) => Some(err),
-            Self::Kitty(err) => Some(err),
             Self::Io(err) => Some(err),
         }
-    }
-}
-
-impl From<PtyError> for FttyError {
-    fn from(err: PtyError) -> Self {
-        Self::Pty(err)
     }
 }
 
@@ -69,24 +46,6 @@ impl From<RenderError> for FttyError {
     }
 }
 
-impl From<FontError> for FttyError {
-    fn from(err: FontError) -> Self {
-        Self::Font(err)
-    }
-}
-
-impl From<ConfigError> for FttyError {
-    fn from(err: ConfigError) -> Self {
-        Self::Config(err)
-    }
-}
-
-impl From<KittyError> for FttyError {
-    fn from(err: KittyError) -> Self {
-        Self::Kitty(err)
-    }
-}
-
 impl From<io::Error> for FttyError {
     fn from(err: io::Error) -> Self {
         Self::Io(err)
@@ -96,65 +55,9 @@ impl From<io::Error> for FttyError {
 impl From<FttyError> for io::Error {
     fn from(err: FttyError) -> Self {
         match err {
-            FttyError::Pty(e) => e.into(),
             FttyError::Wayland(e) => e.into(),
             FttyError::Render(e) => e.into(),
-            FttyError::Font(e) => e.into(),
-            FttyError::Config(e) => e.into(),
-            FttyError::Kitty(e) => e.into(),
             FttyError::Io(e) => e,
-        }
-    }
-}
-
-/// Errors originating from POSIX PTY allocation and sub-process lifecycle.
-#[derive(Debug)]
-pub enum PtyError {
-    /// `openpty` system call failed.
-    Openpty(i32),
-    /// `fork` system call failed.
-    Fork(i32),
-    /// Setting window dimensions via `TIOCSWINSZ` failed.
-    SetWindowSize(i32),
-    /// Duplicating master file descriptor failed.
-    CloneMaster(i32),
-    /// Subprocess spawning or command execution failed.
-    Spawn(String),
-    /// Underlying I/O error.
-    Io(io::Error),
-}
-
-impl fmt::Display for PtyError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Openpty(code) => write!(f, "openpty failed with errno {code}"),
-            Self::Fork(code) => write!(f, "fork failed with errno {code}"),
-            Self::SetWindowSize(code) => write!(f, "TIOCSWINSZ ioctl failed with errno {code}"),
-            Self::CloneMaster(code) => write!(f, "dup master fd failed with errno {code}"),
-            Self::Spawn(msg) => write!(f, "failed to spawn process: {msg}"),
-            Self::Io(err) => write!(f, "{err}"),
-        }
-    }
-}
-
-impl std::error::Error for PtyError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Io(err) => Some(err),
-            _ => None,
-        }
-    }
-}
-
-impl From<PtyError> for io::Error {
-    fn from(err: PtyError) -> Self {
-        match err {
-            PtyError::Openpty(code)
-            | PtyError::Fork(code)
-            | PtyError::SetWindowSize(code)
-            | PtyError::CloneMaster(code) => io::Error::from_raw_os_error(code),
-            PtyError::Spawn(msg) => io::Error::other(msg),
-            PtyError::Io(e) => e,
         }
     }
 }
@@ -162,14 +65,10 @@ impl From<PtyError> for io::Error {
 /// Errors originating from Wayland client connection and protocol state machines.
 #[derive(Debug)]
 pub enum WaylandError {
-    /// Compositor connection failed.
-    Connection(String),
     /// Required Wayland global interface not advertised by compositor.
     MissingGlobal(&'static str),
     /// Attempted action before window surface was created.
     WindowNotCreated,
-    /// Attempted rendering or commit before initial configure event.
-    UnconfiguredSurface,
     /// Invalid window lifecycle transition.
     InvalidStateTransition {
         from: &'static str,
@@ -177,52 +76,36 @@ pub enum WaylandError {
     },
     /// Wayland queue dispatch error.
     Dispatch(String),
-    /// Underlying I/O error.
-    Io(io::Error),
 }
 
 impl fmt::Display for WaylandError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Connection(msg) => write!(f, "failed to connect to Wayland compositor: {msg}"),
             Self::MissingGlobal(name) => write!(f, "required Wayland global missing: {name}"),
             Self::WindowNotCreated => write!(f, "Wayland window surface not created"),
-            Self::UnconfiguredSurface => {
-                write!(f, "Wayland surface not configured by compositor yet")
-            }
             Self::InvalidStateTransition { from, to } => {
                 write!(f, "invalid window state transition from {from} to {to}")
             }
             Self::Dispatch(msg) => write!(f, "Wayland dispatch error: {msg}"),
-            Self::Io(err) => write!(f, "{err}"),
         }
     }
 }
 
-impl std::error::Error for WaylandError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Io(err) => Some(err),
-            _ => None,
-        }
-    }
-}
+impl std::error::Error for WaylandError {}
 
 impl From<WaylandError> for io::Error {
     fn from(err: WaylandError) -> Self {
         match err {
-            WaylandError::Connection(msg) => io::Error::new(io::ErrorKind::ConnectionRefused, msg),
             WaylandError::MissingGlobal(name) => {
                 io::Error::new(io::ErrorKind::NotFound, format!("missing global: {name}"))
             }
-            WaylandError::WindowNotCreated | WaylandError::UnconfiguredSurface => {
+            WaylandError::WindowNotCreated => {
                 io::Error::new(io::ErrorKind::NotConnected, err.to_string())
             }
             WaylandError::InvalidStateTransition { .. } => {
                 io::Error::new(io::ErrorKind::InvalidInput, err.to_string())
             }
             WaylandError::Dispatch(msg) => io::Error::other(msg),
-            WaylandError::Io(e) => e,
         }
     }
 }
@@ -262,368 +145,56 @@ impl From<RenderError> for io::Error {
     }
 }
 
-/// Errors originating from font loading, fontconfig querying, or rasterization.
-#[derive(Debug)]
-pub enum FontError {
-    /// Non-positive or unsupported font size.
-    InvalidSize(f32),
-    /// Fontconfig library is not available on host system.
-    FontconfigUnavailable,
-    /// No usable monospace font found on host system.
-    MonospaceNotFound,
-    /// Font file parsing failed.
-    FontParse(String),
-    /// Font file not found at expected path.
-    NotFound(String),
-    /// Underlying I/O error.
-    Io(io::Error),
-}
-
-impl fmt::Display for FontError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::InvalidSize(size) => write!(f, "invalid font size: {size}"),
-            Self::FontconfigUnavailable => write!(f, "fontconfig not available"),
-            Self::MonospaceNotFound => write!(f, "no monospace font found"),
-            Self::FontParse(msg) => write!(f, "failed to parse font: {msg}"),
-            Self::NotFound(path) => write!(f, "font not found: {path}"),
-            Self::Io(err) => write!(f, "{err}"),
-        }
-    }
-}
-
-impl std::error::Error for FontError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Io(err) => Some(err),
-            _ => None,
-        }
-    }
-}
-
-impl From<FontError> for io::Error {
-    fn from(err: FontError) -> Self {
-        match err {
-            FontError::InvalidSize(size) => io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("font size must be positive, got {size}"),
-            ),
-            FontError::FontconfigUnavailable => {
-                io::Error::new(io::ErrorKind::NotFound, "fontconfig not available")
-            }
-            FontError::MonospaceNotFound => {
-                io::Error::new(io::ErrorKind::NotFound, "no monospace font found")
-            }
-            FontError::FontParse(msg) => io::Error::new(io::ErrorKind::InvalidData, msg),
-            FontError::NotFound(path) => {
-                io::Error::new(io::ErrorKind::NotFound, format!("font not found: {path}"))
-            }
-            FontError::Io(e) => e,
-        }
-    }
-}
-
-/// Errors originating from configuration loading and inclusion recursion.
-#[derive(Debug)]
-pub enum ConfigError {
-    /// Circular include detected in configuration hierarchy.
-    CircularInclude(PathBuf),
-    /// TOML parsing failed.
-    Parse(String),
-    /// Underlying I/O error when reading configuration file.
-    Io(io::Error),
-}
-
-impl fmt::Display for ConfigError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::CircularInclude(path) => {
-                write!(f, "circular include detected: {}", path.display())
-            }
-            Self::Parse(msg) => write!(f, "failed to parse configuration: {msg}"),
-            Self::Io(err) => write!(f, "{err}"),
-        }
-    }
-}
-
-impl std::error::Error for ConfigError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Io(err) => Some(err),
-            _ => None,
-        }
-    }
-}
-
-impl From<ConfigError> for io::Error {
-    fn from(err: ConfigError) -> Self {
-        match err {
-            ConfigError::CircularInclude(path) => io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("circular include detected: {}", path.display()),
-            ),
-            ConfigError::Parse(msg) => io::Error::new(io::ErrorKind::InvalidData, msg),
-            ConfigError::Io(e) => e,
-        }
-    }
-}
-
-/// Errors originating from Kitty graphics protocol processing.
-#[derive(Debug)]
-pub enum KittyError {
-    /// Malformed or invalid Kitty payload command parameters.
-    InvalidPayload(String),
-    /// Unsupported image compression or color format.
-    UnsupportedFormat(u32),
-    /// PNG decompression failed.
-    PngDecode(String),
-    /// POSIX shared memory payload read error.
-    Shm(io::Error),
-}
-
-impl fmt::Display for KittyError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::InvalidPayload(msg) => write!(f, "invalid kitty payload: {msg}"),
-            Self::UnsupportedFormat(fmt) => write!(f, "unsupported kitty format: {fmt}"),
-            Self::PngDecode(msg) => write!(f, "failed to decode PNG: {msg}"),
-            Self::Shm(err) => write!(f, "kitty shm error: {err}"),
-        }
-    }
-}
-
-impl std::error::Error for KittyError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Shm(err) => Some(err),
-            _ => None,
-        }
-    }
-}
-
-impl From<KittyError> for io::Error {
-    fn from(err: KittyError) -> Self {
-        match err {
-            KittyError::InvalidPayload(msg) => io::Error::new(io::ErrorKind::InvalidInput, msg),
-            KittyError::UnsupportedFormat(fmt) => io::Error::new(
-                io::ErrorKind::Unsupported,
-                format!("unsupported kitty format: {fmt}"),
-            ),
-            KittyError::PngDecode(msg) => io::Error::new(io::ErrorKind::InvalidData, msg),
-            KittyError::Shm(e) => e,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
     use std::error::Error;
-    use std::io;
     use std::io::ErrorKind;
-    use std::path::PathBuf;
 
     #[test]
-    fn test_ftty_error_display_and_source() {
-        let pty_err = PtyError::Openpty(2);
-        let ftty_pty: FttyError = pty_err.into();
-        assert_eq!(
-            ftty_pty.to_string(),
-            "PTY error: openpty failed with errno 2"
-        );
-        assert!(ftty_pty.source().is_some());
-
-        let wayland_err = WaylandError::MissingGlobal("wl_compositor");
-        let ftty_wayland: FttyError = wayland_err.into();
+    fn test_ftty_error_display_source_and_io_conversion() {
+        let ftty_wayland: FttyError = WaylandError::MissingGlobal("wl_compositor").into();
         assert_eq!(
             ftty_wayland.to_string(),
             "Wayland error: required Wayland global missing: wl_compositor"
         );
+        assert!(ftty_wayland.source().is_some());
+        let io_wl: io::Error = ftty_wayland.into();
+        assert_eq!(io_wl.kind(), ErrorKind::NotFound);
 
-        let render_err = RenderError::SurfaceNotInitialized;
-        let ftty_render: FttyError = render_err.into();
+        let ftty_render: FttyError = RenderError::SurfaceNotInitialized.into();
         assert_eq!(
             ftty_render.to_string(),
             "Render error: render surface is not initialized"
         );
+        assert!(ftty_render.source().is_some());
 
-        let font_err = FontError::InvalidSize(-5.0);
-        let ftty_font: FttyError = font_err.into();
-        assert_eq!(ftty_font.to_string(), "Font error: invalid font size: -5");
-
-        let config_err = ConfigError::Parse("invalid toml syntax".into());
-        let ftty_config: FttyError = config_err.into();
-        assert_eq!(
-            ftty_config.to_string(),
-            "Config error: failed to parse configuration: invalid toml syntax"
-        );
-
-        let kitty_err = KittyError::UnsupportedFormat(99);
-        let ftty_kitty: FttyError = kitty_err.into();
-        assert_eq!(
-            ftty_kitty.to_string(),
-            "Kitty protocol error: unsupported kitty format: 99"
-        );
-
-        let io_err = io::Error::new(ErrorKind::NotFound, "file not found");
-        let ftty_io: FttyError = io_err.into();
+        let ftty_io: FttyError = io::Error::new(ErrorKind::NotFound, "file not found").into();
         assert_eq!(ftty_io.to_string(), "I/O error: file not found");
         assert!(ftty_io.source().is_some());
+        let io_back: io::Error = ftty_io.into();
+        assert_eq!(io_back.kind(), ErrorKind::NotFound);
     }
 
     #[test]
-    fn test_pty_error_variants() {
-        assert_eq!(PtyError::Fork(11).to_string(), "fork failed with errno 11");
-        assert_eq!(
-            PtyError::CloneMaster(9).to_string(),
-            "dup master fd failed with errno 9"
-        );
-        assert_eq!(
-            PtyError::Spawn("sh not found".into()).to_string(),
-            "failed to spawn process: sh not found"
-        );
-        let io_sub = PtyError::Io(io::Error::from_raw_os_error(5));
-        assert!(io_sub.source().is_some());
+    fn test_wayland_and_render_error_variants() {
+        let win_err: io::Error = WaylandError::WindowNotCreated.into();
+        assert_eq!(win_err.kind(), ErrorKind::NotConnected);
 
-        let io_converted: io::Error = PtyError::Spawn("exec failure".into()).into();
-        assert_eq!(io_converted.to_string(), "exec failure");
-    }
+        let trans_err = WaylandError::InvalidStateTransition {
+            from: "Uninitialized",
+            to: "Ready",
+        };
+        assert!(trans_err.to_string().contains("Uninitialized"));
+        assert_eq!(io::Error::from(trans_err).kind(), ErrorKind::InvalidInput);
 
-    #[test]
-    fn test_wayland_error_variants() {
-        assert_eq!(
-            WaylandError::WindowNotCreated.to_string(),
-            "Wayland window surface not created"
-        );
-        assert_eq!(
-            WaylandError::UnconfiguredSurface.to_string(),
-            "Wayland surface not configured by compositor yet"
-        );
-        assert_eq!(
-            WaylandError::InvalidStateTransition {
-                from: "Unmapped",
-                to: "Active",
-            }
-            .to_string(),
-            "invalid window state transition from Unmapped to Active"
-        );
-        assert_eq!(
-            WaylandError::Dispatch("queue error".into()).to_string(),
-            "Wayland dispatch error: queue error"
-        );
+        let dispatch_err: io::Error = WaylandError::Dispatch("broken pipe".into()).into();
+        assert_eq!(dispatch_err.to_string(), "broken pipe");
 
-        let io_from_dispatch: io::Error = WaylandError::Dispatch("broken pipe".into()).into();
-        assert_eq!(io_from_dispatch.to_string(), "broken pipe");
+        let dim_err: io::Error = RenderError::InvalidDimensions(0, 100).into();
+        assert_eq!(dim_err.kind(), ErrorKind::InvalidInput);
 
-        let io_from_transition: io::Error =
-            WaylandError::InvalidStateTransition { from: "A", to: "B" }.into();
-        assert_eq!(io_from_transition.kind(), ErrorKind::InvalidInput);
-    }
-
-    #[test]
-    fn test_render_error_variants() {
-        assert_eq!(
-            RenderError::InvalidDimensions(0, 600).to_string(),
-            "invalid render dimensions: 0x600"
-        );
-        assert_eq!(
-            RenderError::SurfaceNotInitialized.to_string(),
-            "render surface is not initialized"
-        );
-        assert_eq!(
-            RenderError::Shm("mmap failed".into()).to_string(),
-            "SHM/pixman render error: mmap failed"
-        );
-    }
-
-    #[test]
-    fn test_font_error_variants() {
-        assert_eq!(
-            FontError::MonospaceNotFound.to_string(),
-            "no monospace font found"
-        );
-        assert_eq!(
-            FontError::FontParse("corrupted ttf".into()).to_string(),
-            "failed to parse font: corrupted ttf"
-        );
-        assert_eq!(
-            FontError::NotFound("/usr/share/fonts/missing.ttf".into()).to_string(),
-            "font not found: /usr/share/fonts/missing.ttf"
-        );
-
-        let io_parse: io::Error = FontError::FontParse("bad font".into()).into();
-        assert_eq!(io_parse.kind(), ErrorKind::InvalidData);
-
-        let io_not_found: io::Error = FontError::NotFound("/path".into()).into();
-        assert_eq!(io_not_found.kind(), ErrorKind::NotFound);
-    }
-
-    #[test]
-    fn test_kitty_error_variants() {
-        assert_eq!(
-            KittyError::InvalidPayload("bad dim".into()).to_string(),
-            "invalid kitty payload: bad dim"
-        );
-        assert_eq!(
-            KittyError::PngDecode("crc fail".into()).to_string(),
-            "failed to decode PNG: crc fail"
-        );
-        let shm_err = KittyError::Shm(io::Error::new(ErrorKind::PermissionDenied, "access denied"));
-        assert_eq!(shm_err.to_string(), "kitty shm error: access denied");
-        assert!(shm_err.source().is_some());
-
-        let io_payload: io::Error = KittyError::InvalidPayload("len".into()).into();
-        assert_eq!(io_payload.kind(), ErrorKind::InvalidInput);
-
-        let io_png: io::Error = KittyError::PngDecode("err".into()).into();
-        assert_eq!(io_png.kind(), ErrorKind::InvalidData);
-    }
-
-    #[test]
-    fn test_io_error_conversions() {
-        let pty_err = PtyError::SetWindowSize(22);
-        let io_err: io::Error = pty_err.into();
-        assert_eq!(io_err.raw_os_error(), Some(22));
-
-        let font_err = FontError::InvalidSize(0.0);
-        let io_err: io::Error = font_err.into();
-        assert_eq!(io_err.kind(), ErrorKind::InvalidInput);
-
-        let config_err = ConfigError::CircularInclude(PathBuf::from("/tmp/config.toml"));
-        let io_err: io::Error = config_err.into();
-        assert_eq!(io_err.kind(), ErrorKind::InvalidInput);
-        assert!(io_err.to_string().contains("circular include detected"));
-
-        let kitty_err = KittyError::UnsupportedFormat(42);
-        let io_err: io::Error = kitty_err.into();
-        assert_eq!(io_err.kind(), ErrorKind::Unsupported);
-
-        let render_err = RenderError::InvalidDimensions(0, 0);
-        let io_err: io::Error = render_err.into();
-        assert_eq!(io_err.kind(), ErrorKind::InvalidInput);
-
-        let wayland_err = WaylandError::Connection("socket unavailable".into());
-        let io_err: io::Error = wayland_err.into();
-        assert_eq!(io_err.kind(), ErrorKind::ConnectionRefused);
-    }
-
-    #[test]
-    fn test_ftty_error_to_io_error_conversion() {
-        let ftty_err = FttyError::Font(FontError::FontconfigUnavailable);
-        let io_err: io::Error = ftty_err.into();
-        assert_eq!(io_err.kind(), ErrorKind::NotFound);
-
-        let ftty_pty: FttyError = PtyError::Openpty(13).into();
-        let io_pty: io::Error = ftty_pty.into();
-        assert_eq!(io_pty.raw_os_error(), Some(13));
-
-        let ftty_cfg: FttyError = ConfigError::Parse("bad toml".into()).into();
-        let io_cfg: io::Error = ftty_cfg.into();
-        assert_eq!(io_cfg.kind(), ErrorKind::InvalidData);
-
-        let ftty_kit: FttyError = KittyError::InvalidPayload("wrong format".into()).into();
-        let io_kit: io::Error = ftty_kit.into();
-        assert_eq!(io_kit.kind(), ErrorKind::InvalidInput);
+        let shm_err: io::Error = RenderError::Shm("mmap failed".into()).into();
+        assert!(shm_err.to_string().contains("mmap failed"));
     }
 }

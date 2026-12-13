@@ -170,12 +170,6 @@ impl KittyKeyboardFlags {
     pub const REPORT_ALTERNATE_KEYS: u8 = 4;
     pub const REPORT_ALL_KEYS_AS_ESC: u8 = 8;
     pub const REPORT_ASSOCIATED_TEXT: u8 = 16;
-    /// All supported Kitty keyboard protocol enhancement flags.
-    pub const ALL: u8 = KittyKeyboardFlags::DISAMBIGUATE
-        | KittyKeyboardFlags::REPORT_EVENT_TYPES
-        | KittyKeyboardFlags::REPORT_ALTERNATE_KEYS
-        | KittyKeyboardFlags::REPORT_ALL_KEYS_AS_ESC
-        | KittyKeyboardFlags::REPORT_ASSOCIATED_TEXT;
 }
 
 #[cfg(test)]
