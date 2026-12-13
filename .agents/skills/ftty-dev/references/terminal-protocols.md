@@ -8,21 +8,19 @@ This reference documents the terminal escape sequences and protocols supported b
 
 | Protocol | Category | Sequence / Interface | Handled In |
 | :--- | :--- | :--- | :--- |
-| **Kitty Graphics** | Core | APC `\x1b_G ... \x1b\` | `kitty.rs`, `render.rs`, `grid.rs` |
-| **Kitty Keyboard** | Keyboard | `CSI ? u`, `CSI =/>/< flags u` | `input.rs`, `parser.rs`, `event_loop.rs` |
-| **text-input-v3** | Input | Wayland `zwp_text_input_v3` | `wayland/ime.rs`, `input/ime.rs`, `render.rs` |
-| **SGR Mouse** | Pointer | DECSET `1006` (`\x1b[<btn;col;rowM/m`) | `mouse.rs`, `parser.rs`, `event_loop.rs` |
-| **Bracketed Paste** | Input | DECSET `2004` (`\x1b[200~` ... `\x1b[201~`) | `parser.rs`, `event_loop.rs` |
-| **Focus Reporting** | Window | DECSET `1004` (`\x1b[I` / `\x1b[O`) | `parser.rs`, `event_loop.rs` |
-| **Synchronized Output** | Render | DECSET `2026` (`\x1b[?2026h` / `l`) | `parser.rs`, `event_loop.rs` |
-| **Styled Underlines** | Visual | SGR `4:1`..`4:5`, SGR `58;2` / `58;5`, `59` | `grid.rs`, `parser.rs`, `render.rs` |
-| **OSC 8 Hyperlinks** | Semantic | `\x1b]8;params;url\x1b\` | `grid.rs`, `parser.rs`, `event_loop.rs` |
-| **OSC 52 Clipboard** | IPC | `\x1b]52;Pc;Pd\x1b\` | `parser.rs`, `event_loop.rs` |
-| **OSC 7 Working Dir** | Semantic | `\x1b]7;file://hostname/path\x1b\` | `parser.rs` |
-| **OSC 133 Shell Int.** | Semantic | `\x1b]133;[A|B|C|D]\x1b\` | `parser.rs` |
-| **Mode 2031 Theme** | Visual | Mode `\x1b[?2031h/l` (Report: `\x1b[?2031;1/2$y`) | `parser.rs` |
-| **Mode 2048 Geometry** | Window | Mode `\x1b[?2048h/l` (Report: `\x1b[4;H;Wt`) | `parser.rs` |
-| **OSC 9;4 Progress** | Semantic | `\x1b]9;4;state;progress\x1b\` | `parser.rs` |
+| **Kitty Graphics** | Core | APC `\x1b_G ... \x1b\` | `vt/mod.rs`, `render/image.rs` |
+| **Kitty Keyboard** | Keyboard | `CSI ? u`, `CSI =/>/< flags u` | `input/keyboard.rs`, `vt/mod.rs`, `event_loop.rs` |
+| **text-input-v3** | Input | Wayland `zwp_text_input_v3` | `wayland/ime.rs`, `input/ime.rs`, `render/text.rs` |
+| **SGR Mouse** | Pointer | DECSET `1006` (`\x1b[<btn;col;rowM/m`) | `input/mouse.rs`, `vt/mod.rs`, `event_loop.rs` |
+| **Bracketed Paste** | Input | DECSET `2004` (`\x1b[200~` ... `\x1b[201~`) | `vt/mod.rs`, `session.rs`, `event_loop.rs` |
+| **Focus Reporting** | Window | DECSET `1004` (`\x1b[I` / `\x1b[O`) | `vt/mod.rs`, `event_loop.rs` |
+| **Synchronized Output** | Render | DECSET `2026` (`\x1b[?2026h` / `l`) | `vt/mod.rs`, `session.rs`, `event_loop.rs` |
+| **Styled Underlines** | Visual | SGR `4:1`..`4:5`, SGR `58;2` / `58;5`, `59` | `vt/mod.rs`, `grid/mod.rs`, `render/text.rs` |
+| **OSC 8 Hyperlinks** | Semantic | `\x1b]8;params;url\x1b\` | `vt/mod.rs`, `input/url.rs`, `render/text.rs` |
+| **OSC 52 Clipboard** | IPC | `\x1b]52;Pc;Pd\x1b\` | `vt/mod.rs`, `event_loop.rs` |
+| **OSC 7 Working Dir** | Semantic | `\x1b]7;file://hostname/path\x1b\` | `vt/mod.rs` |
+| **OSC 133 Shell Int.** | Semantic | `\x1b]133;[A|B|C|D]\x1b\` | `vt/mod.rs` |
+| **Mode 2048 Geometry** | Window | Mode `\x1b[?2048h/l` (Report: `\x1b[4;H;Wt`) | `vt/mod.rs` |
 
 ---
 
@@ -77,12 +75,9 @@ This reference documents the terminal escape sequences and protocols supported b
 
 ### 4. SGR Attributes & Styled Underlines
 - **Structured Subparameters**:
-  - `vte::Params` represents parameters as `&[&[u16]]`.
-  - Do NOT flatten parameters before checking underline styles:
-    - Colon subparameters (`4:3`) denote underline styles (3 = undercurl).
-    - Semicolon parameters (`4;1`) denote independent SGR attributes (4 = underline, 1 = bold). Both must be preserved!
+  - `libghostty-vt` parses colon subparameters (`4:1`..`4:5`) and SGR `58`/`59` underline colors into `GhosttyStyle`, mapped to `CellFlags::UNDERLINE_*` and `VtRenderCell::underline_color` in `src/vt/mod.rs`.
 - **Rendering Geometry**:
-  - Curly underlines (undercurl) are rendered using piecewise horizontal quad segments approximating a sine wave.
+  - Curly underlines (undercurl) and patterned underlines (double/dotted/dashed) are rasterized directly onto the `pixman` canvas in `src/render/text.rs`.
   - SGR 58/59 underline color takes precedence over text foreground when set.
 
 ### 5. Wayland Clipboard (OSC 52 & Data Device)

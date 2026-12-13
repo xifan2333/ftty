@@ -20,44 +20,32 @@ _Avoid_: Highlight, Range, TextRange, SelectionRegion
 The terminal mode negotiated by client applications through escape sequences to receive pointer events from the terminal.
 _Avoid_: MouseProtocol, XtermMouse, PointerReporting
 
-**GraphicStore**:
-The subsystem managing Kitty graphics protocol image decodes, memory budgets, and on-screen placements.
-_Avoid_: ImageManager, KittyCache, TextureRegistry
-
-**UnicodePlaceholder**:
-The sentinel code point U+10EEEE that marks a cell covered by a Kitty virtual image; the diacritics stacked on it encode the placement index. Owned by `width` as a single constant.
-_Avoid_: KittyChar, PlaceholderGlyph, ImageMarker
+**VtTerminal**:
+The safe Rust wrapper around `libghostty-vt` owning escape sequence parsing, terminal grid/reflow, scrollback, OSC protocols, and Kitty graphics storage.
+_Avoid_: GhosttyWrapper, VtEngine, ParserCore
 
 **RenderPipeline**:
-The unified rendering system translating terminal cell grids and overlay states into displayable visual output.
+The `wl_shm` + `pixman` rendering system translating `VtRenderFrame` snapshots, `fcft` glyphs, Kitty images, and overlays into Wayland SHM buffers.
 _Avoid_: RenderService, DrawingContext, FrameRenderer
 
 **ProceduralGlyphs**:
-The procedural geometric generation subsystem synthesizing Unicode Box Drawing and Block Element quads and polygons without font rasterization.
+The procedural geometric generation subsystem synthesizing Unicode Box Drawing and Block Element rectangles directly onto the `pixman` canvas without font rasterization.
 _Avoid_: BoxDrawer, ProceduralRenderer, VectorGlyphs
 
-**GridReflow**:
-The column-resizing subsystem extracting logical lines and rewrapping cell matrices across terminal width changes.
-_Avoid_: LineRewrapper, GridResizer, TextReflow
-
 **TerminalSession**:
-The orchestrator coordinating the pseudo-terminal (PTY) communication channel, escape sequence parsing, and terminal emulation state.
+The orchestrator coordinating the pseudo-terminal (PTY) communication channel, `libghostty-vt` terminal emulation state, and synchronized output timeouts.
 _Avoid_: SessionManager, TermSession, PtyBridge
 
 **SessionOutcome**:
 The composite set of platform notifications produced by evaluating terminal PTY input and escape sequences.
 _Avoid_: TerminalEvent, SessionUpdate, ProcessResult
 
-**GlyphAtlas**:
-The bounded-growth shelf packing surface that stores rasterized glyph bitmaps for GPU upload.
-_Avoid_: TextureCache, GlyphStore, BitmapPool
-
-**FontCache**:
-The persistent on-disk record of resolved font files and cell metrics, validated by directory fingerprint and per-file mtime.
-_Avoid_: FontIndex, DiskCache, FontRegistry
+**FontManager**:
+The `fcft`-backed font subsystem owning fallback chains, styled face variants (regular/bold/italic/bold-italic), subpixel mode, and cell metrics.
+_Avoid_: FontIndex, GlyphStore, FontRegistry
 
 **Theme**:
-The single owner of the active palette, default colors, and the configured snapshot that reset sequences restore.
+The single owner of the configured 256-entry palette, default foreground/background colors, and monotonic reload revision.
 _Avoid_: Palette, ColorScheme, ColorConfig
 
 **PastePayload**:
