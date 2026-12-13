@@ -21,7 +21,7 @@ pub mod procedural;
 pub mod shm;
 pub mod text;
 
-pub use colors::{HoveredHyperlinkSpan, RenderOptions};
+pub use colors::{HoveredHyperlinkSpan, HyperlinkLineSpan, RenderOptions};
 pub use image::CachedImage;
 
 use image::{render_image_layer, sync_placement_images};

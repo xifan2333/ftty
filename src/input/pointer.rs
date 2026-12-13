@@ -209,7 +209,7 @@ impl PointerController {
         if let Some((_, _, url)) = ctx.terminal.hyperlink_span_at_viewport(screen_row, col) {
             return Some(url);
         }
-        find_url_in_terminal(ctx.terminal, line, screen_row, col).map(|(_, _, url)| url)
+        find_url_in_terminal(ctx.terminal, line, col).map(|(_, url)| url)
     }
 
     /// Computes the expected cursor shape based on current hover and mouse reporting modes.
@@ -549,10 +549,9 @@ fn hover_span_at(
         return Some(HoveredHyperlinkSpan::single_line(line, start_col, end_col));
     }
     if ctx.modifiers.ctrl
-        && let Some((start_col, end_col, _)) =
-            find_url_in_terminal(ctx.terminal, line, screen_row, col)
+        && let Some((span, _)) = find_url_in_terminal(ctx.terminal, line, col)
     {
-        return Some(HoveredHyperlinkSpan::single_line(line, start_col, end_col));
+        return Some(span);
     }
     None
 }

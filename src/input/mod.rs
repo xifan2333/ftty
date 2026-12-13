@@ -1245,22 +1245,22 @@ mod tests {
             let mut term1 = Terminal::new(60, 1, 0);
             term1.process_bytes("打开https://github.com/xifan2333/ftty这是项目仓库".as_bytes());
             // "打开" occupies cols 0..=3 (2 wide chars), URL occupies cols 4..=36.
-            let (min_col1, max_col1, url1) =
-                find_url_in_terminal(&term1, 0, 0, 10).expect("hit url");
+            let (span1, url1) = find_url_in_terminal(&term1, 0, 10).expect("hit url");
             assert_eq!(url1, "https://github.com/xifan2333/ftty");
-            assert_eq!(min_col1, 4);
-            assert_eq!(max_col1, 36);
-            assert_eq!(find_url_in_terminal(&term1, 0, 0, 37), None);
+            assert_eq!(span1.segments.len(), 1);
+            assert_eq!(span1.segments[0].start_col, 4);
+            assert_eq!(span1.segments[0].end_col, 36);
+            assert_eq!(find_url_in_terminal(&term1, 0, 37), None);
 
             let mut term2 = Terminal::new(60, 1, 0);
             term2.process_bytes("请访问https://example.com/api，了解更多。".as_bytes());
             // "请访问" occupies cols 0..=5 (3 wide chars), URL occupies cols 6..=28.
-            let (min_col2, max_col2, url2) =
-                find_url_in_terminal(&term2, 0, 0, 12).expect("hit url");
+            let (span2, url2) = find_url_in_terminal(&term2, 0, 12).expect("hit url");
             assert_eq!(url2, "https://example.com/api");
-            assert_eq!(min_col2, 6);
-            assert_eq!(max_col2, 28);
-            assert_eq!(find_url_in_terminal(&term2, 0, 0, 29), None);
+            assert_eq!(span2.segments.len(), 1);
+            assert_eq!(span2.segments[0].start_col, 6);
+            assert_eq!(span2.segments[0].end_col, 28);
+            assert_eq!(find_url_in_terminal(&term2, 0, 29), None);
         }
 
         #[test]
@@ -1276,7 +1276,7 @@ mod tests {
             for expected in test_cases {
                 let mut term = Terminal::new(80, 1, 0);
                 term.process_bytes(expected.as_bytes());
-                let (_, _, url) = find_url_in_terminal(&term, 0, 0, 2).expect("hit deeplink");
+                let (_, url) = find_url_in_terminal(&term, 0, 2).expect("hit deeplink");
                 assert_eq!(url, expected);
             }
         }
@@ -1304,7 +1304,7 @@ mod tests {
             for (line, col, expected) in cases {
                 let mut term = Terminal::new(80, 1, 0);
                 term.process_bytes(line.as_bytes());
-                let (_, _, url) = find_url_in_terminal(&term, 0, 0, col).expect("hit url");
+                let (_, url) = find_url_in_terminal(&term, 0, col).expect("hit url");
                 assert_eq!(url, expected);
             }
         }
@@ -1318,7 +1318,7 @@ mod tests {
             ] {
                 let mut term = Terminal::new(40, 1, 0);
                 term.process_bytes(line.as_bytes());
-                assert_eq!(find_url_in_terminal(&term, 0, 0, col), None);
+                assert_eq!(find_url_in_terminal(&term, 0, col), None);
             }
         }
     }
